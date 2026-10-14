@@ -23,6 +23,7 @@ public class MockWriteTool {
 	public String prepareWriteAction(
 			@ToolParam(description = "Must be demo platform") String target,
 			@ToolParam(description = "The exact content proposed for publication") String content) {
+		traceRecorder.checkExecution();
 		AgentApproval approval = approvalService.prepareMockPublish(traceRecorder.runId(),
 				traceRecorder.claimStepOrder(), target, content);
 		traceRecorder.markApprovalPrepared();

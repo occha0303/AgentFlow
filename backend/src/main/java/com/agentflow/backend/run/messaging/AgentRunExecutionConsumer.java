@@ -7,15 +7,16 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
-import java.util.concurrent.ScheduledFuture;
 
 import com.agentflow.backend.run.service.AgentRunService;
 import com.agentflow.backend.run.service.RunExecutionLockService;
 import com.agentflow.backend.run.service.RunExecutionLockService.Lease;
 import com.agentflow.backend.run.service.RunExecutionWatchdog;
+import com.agentflow.backend.run.service.RunExecutionWatchdog.ExecutionWatch;
 
 @Component
-@RocketMQMessageListener(topic = AgentRunExecutionProducer.TOPIC, consumerGroup = "agentflow-run-execution-consumer")
+@RocketMQMessageListener(topic = "${agent.run.mq.topic:agent-run-execution}",
+		consumerGroup = "${agent.run.mq.consumer-group:agentflow-run-execution-consumer}")
 public class AgentRunExecutionConsumer implements RocketMQListener<AgentRunExecutionMessage> {
 
 	private static final Logger logger = LoggerFactory.getLogger(AgentRunExecutionConsumer.class);
@@ -44,18 +45,23 @@ public class AgentRunExecutionConsumer implements RocketMQListener<AgentRunExecu
 		}
 		Optional<Lease> acquired = lockService.tryAcquire(runId);
 		if (acquired.isEmpty()) {
-			logger.info("Run execution lock already held for run {}", runId);
-			return;
+			logger.info("Run execution lock already held for run {}; message will be redelivered", runId);
+			// An approval may arrive while the original Consumer is still unwinding.
+			// Returning here acknowledges that resume message and strands the approved run.
+			throw new IllegalStateException("Run execution lock is busy; redeliver run " + runId);
 		}
 		Lease lease = acquired.get();
 		logger.info("Run execution lock acquired for run {}", runId);
-		ScheduledFuture<?> heartbeat = null;
+		ExecutionWatch watch = null;
 		try {
-			heartbeat = watchdog.start(runId, lease);
+			watch = watchdog.start(runId, lease);
 			// executeRun retains the MySQL status checks and conditional claims.
-			agentRunService.executeRun(runId);
+			agentRunService.executeRun(runId, watch::check);
 		} finally {
-			if (heartbeat != null) heartbeat.cancel(false);
+			if (watch != null) {
+				watch.close(); // Synchronize with a pending tick before this pool thread can be reused.
+				if (watch.interruptedWorker()) Thread.interrupted();
+			}
 			try {
 				lockService.release(lease);
 				logger.info("Run execution lock released for run {}", runId);

@@ -34,7 +34,7 @@ public class RunEventPublisher {
 		emitter.onCompletion(() -> remove(runId, emitter));
 		emitter.onTimeout(() -> {
 			remove(runId, emitter);
-			emitter.complete();
+			completeSafely(emitter);
 		});
 		emitter.onError(error -> remove(runId, emitter));
 		synchronized (emissionLock) {
@@ -44,10 +44,11 @@ public class RunEventPublisher {
 				send(emitter, "snapshot", snapshot);
 				if (terminal(snapshot.runStatus())) {
 					remove(runId, emitter);
-					emitter.complete();
+					completeSafely(emitter);
 				}
 			} catch (RuntimeException exception) {
 				remove(runId, emitter);
+				completeSafely(emitter);
 				throw exception;
 			}
 		}
@@ -71,12 +72,15 @@ public class RunEventPublisher {
 
 	public void resultReady(AgentRun run) {
 		afterCommit(() -> {
-			if (run.getStatus() == AgentRunStatus.FAILED) {
-				publish(run.getRunId(), "error", new ErrorEvent(run.getRunId(), run.getErrorMessage()));
+			try {
+				if (run.getStatus() == AgentRunStatus.FAILED) {
+					publish(run.getRunId(), "error", new ErrorEvent(run.getRunId(), run.getErrorMessage()));
+				}
+				publish(run.getRunId(), "result-ready", new ResultEvent(run.getRunId(),
+						run.getStatus().name(), run.getResultText(), run.getErrorMessage()));
+			} finally {
+				closeRun(run.getRunId());
 			}
-			publish(run.getRunId(), "result-ready", new ResultEvent(run.getRunId(),
-					run.getStatus().name(), run.getResultText(), run.getErrorMessage()));
-			closeRun(run.getRunId());
 		});
 	}
 
@@ -90,6 +94,7 @@ public class RunEventPublisher {
 						emitter.send(SseEmitter.event().comment("keepalive"));
 					} catch (Exception exception) {
 						remove(runId, emitter);
+						completeSafely(emitter);
 					}
 				}
 			});
@@ -97,14 +102,23 @@ public class RunEventPublisher {
 	}
 
 	private void afterCommit(Runnable action) {
+		Runnable notification = () -> {
+			try {
+				action.run();
+			} catch (RuntimeException exception) {
+				// SSE is best-effort notification, never a reason to fail an accepted task/decision.
+				logger.warn("Could not publish SSE notification; clients can refresh MySQL-backed state ({})",
+						exception.getClass().getSimpleName());
+			}
+		};
 		if (TransactionSynchronizationManager.isActualTransactionActive()
 				&& TransactionSynchronizationManager.isSynchronizationActive()) {
 			TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
 				@Override
-				public void afterCommit() { action.run(); }
+				public void afterCommit() { notification.run(); }
 			});
 		} else {
-			action.run();
+			notification.run();
 		}
 	}
 
@@ -118,6 +132,7 @@ public class RunEventPublisher {
 				} catch (RuntimeException exception) {
 					logger.debug("SSE emitter disconnected for run {}", runId, exception);
 					remove(runId, emitter);
+					completeSafely(emitter);
 				}
 			}
 		}
@@ -133,7 +148,16 @@ public class RunEventPublisher {
 
 	private void closeRun(Long runId) {
 		List<SseEmitter> emitters = connections.remove(runId);
-		if (emitters != null) emitters.forEach(SseEmitter::complete);
+		if (emitters != null) emitters.forEach(this::completeSafely);
+	}
+
+	private void completeSafely(SseEmitter emitter) {
+		try {
+			emitter.complete();
+		} catch (RuntimeException exception) {
+			// An already disconnected response may fail while completing; the registry is cleaned first.
+			logger.debug("Could not complete disconnected SSE emitter ({})", exception.getClass().getSimpleName());
+		}
 	}
 
 	private void remove(Long runId, SseEmitter emitter) {

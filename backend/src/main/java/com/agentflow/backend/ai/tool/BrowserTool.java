@@ -59,6 +59,7 @@ public class BrowserTool {
 		if (value == null || value.isBlank()) {
 			return "(empty)";
 		}
-		return value.length() <= limit ? value : value.substring(0, limit - 3) + "...";
+		return value.codePointCount(0, value.length()) <= limit ? value
+				: value.substring(0, value.offsetByCodePoints(0, limit - 3)) + "...";
 	}
 }

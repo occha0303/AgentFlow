@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Service;
@@ -24,14 +25,25 @@ public class RunExecutionLockService {
 
 	private final StringRedisTemplate redis;
 	private final long ttlSeconds;
+	private final String keyPrefix;
 
+	public RunExecutionLockService(StringRedisTemplate redis, long ttlSeconds) {
+		this(redis, ttlSeconds, KEY_PREFIX);
+	}
+
+	@Autowired
 	public RunExecutionLockService(StringRedisTemplate redis,
-			@Value("${agent.run.lock-ttl-seconds:900}") long ttlSeconds) {
+			@Value("${agent.run.lock-ttl-seconds:900}") long ttlSeconds,
+			@Value("${agent.run.lock-key-prefix:agentflow:run:lock:}") String keyPrefix) {
 		if (ttlSeconds < 30) {
 			throw new IllegalArgumentException("Agent run lock TTL must be at least 30 seconds");
 		}
+		if (keyPrefix == null || keyPrefix.isBlank() || !keyPrefix.endsWith(":")) {
+			throw new IllegalArgumentException("Agent run lock key prefix must be non-blank and end with a colon");
+		}
 		this.redis = redis;
 		this.ttlSeconds = ttlSeconds;
+		this.keyPrefix = keyPrefix;
 	}
 
 	public Optional<Lease> tryAcquire(Long runId) {
@@ -59,7 +71,7 @@ public class RunExecutionLockService {
 	}
 
 	private String key(Long runId) {
-		return KEY_PREFIX + runId;
+		return keyPrefix + runId;
 	}
 
 	public record Lease(String key, String token) { }

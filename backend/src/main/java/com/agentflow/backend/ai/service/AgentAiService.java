@@ -3,12 +3,18 @@ package com.agentflow.backend.ai.service;
 import java.util.regex.Pattern;
 
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.model.ChatResponse;
+import org.springframework.ai.chat.model.Generation;
+import org.springframework.ai.model.tool.ToolCallLimitExceededException;
+import org.springframework.ai.support.ToolCallbacks;
+import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
 
 import com.agentflow.backend.ai.model.AgentAiExecutionResult;
 import com.agentflow.backend.ai.browser.BrowserService;
 import com.agentflow.backend.ai.trace.AgentToolTraceRecorder;
 import com.agentflow.backend.ai.tool.BrowserTool;
+import com.agentflow.backend.ai.tool.GuardedToolCallback;
 import com.agentflow.backend.ai.tool.BrowserWriteTool;
 import com.agentflow.backend.ai.tool.CalculatorTool;
 import com.agentflow.backend.ai.tool.CurrentTimeTool;
@@ -35,15 +41,17 @@ public class AgentAiService {
 	private final KnowledgeSearchService knowledgeSearchService;
 	private final BrowserService browserService;
 	private final AgentApprovalService approvalService;
+	private final AiConfigurationGuard configurationGuard;
 
 	public AgentAiService(ChatClient.Builder chatClientBuilder, SearchService searchService, UrlReaderService urlReaderService,
 			KnowledgeSearchService knowledgeSearchService, BrowserService browserService,
-			AgentApprovalService approvalService) {
+			AgentApprovalService approvalService, AiConfigurationGuard configurationGuard) {
 		this.searchService = searchService;
 		this.urlReaderService = urlReaderService;
 		this.knowledgeSearchService = knowledgeSearchService;
 		this.browserService = browserService;
 		this.approvalService = approvalService;
+		this.configurationGuard = configurationGuard;
 		this.chatClient = chatClientBuilder
 				.defaultSystem("You are AgentFlow's task execution agent. Use CalculatorTool for exact math and "
 						+ "always use CurrentTimeTool for current time or date. Use WebSearchTool for latest, current, "
@@ -63,13 +71,30 @@ public class AgentAiService {
 	}
 
 	public AgentAiExecutionResult execute(String task, AgentToolTraceRecorder traceRecorder) {
+		traceRecorder.checkExecution();
+		configurationGuard.requireChat();
 		ToolUsageRecorder toolUsageRecorder = new ToolUsageRecorder();
 		Object[] tools = createTools(task, toolUsageRecorder, traceRecorder);
-		String resultText = chatClient.prompt()
+		ToolCallback[] guardedTools = java.util.Arrays.stream(ToolCallbacks.from(tools))
+				.map(tool -> new GuardedToolCallback(tool, traceRecorder::checkExecution))
+				.toArray(ToolCallback[]::new);
+		ChatResponse response = chatClient.prompt()
 				.user(task)
-				.tools(tools)
+				.tools((Object[]) guardedTools)
 				.call()
-				.content();
+				.chatResponse();
+		traceRecorder.checkExecution();
+		Generation result = response == null ? null : response.getResult();
+		if (result == null || result.getOutput() == null) {
+			throw new IllegalStateException("LLM returned an empty response");
+		}
+		// Spring AI's advisor converts tool-budget exceptions to a final generation.
+		// Reading content alone would turn that failed execution into COMPLETED.
+		if (result.getMetadata() != null && ToolCallLimitExceededException.FINISH_REASON
+				.equals(result.getMetadata().getFinishReason())) {
+			throw new IllegalStateException(AiFailureMessages.TOOL_CALL_LIMIT);
+		}
+		String resultText = result.getOutput().getText();
 		return new AgentAiExecutionResult(resultText, toolUsageRecorder.getUsedTools(),
 				toolUsageRecorder.getUsageDetails());
 	}

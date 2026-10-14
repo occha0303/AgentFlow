@@ -14,30 +14,37 @@ public class AgentToolTraceRecorder {
 	private final Long runId;
 	private final AgentStepService agentStepService;
 	private final RunHeartbeatService heartbeatService;
+	private final Runnable executionCheck;
 	private int nextStepOrder;
 	private boolean approvalPrepared;
 	private BrowserPageSnapshot browserSnapshot;
 	private String browserRequestedUrl;
 
 	public AgentToolTraceRecorder(Long runId, AgentStepService agentStepService,
-			RunHeartbeatService heartbeatService, int firstStepOrder) {
+			RunHeartbeatService heartbeatService, int firstStepOrder, Runnable executionCheck) {
 		this.runId = runId;
 		this.agentStepService = agentStepService;
 		this.heartbeatService = heartbeatService;
 		this.nextStepOrder = firstStepOrder;
+		this.executionCheck = java.util.Objects.requireNonNull(executionCheck);
 	}
 
+	public void checkExecution() { executionCheck.run(); }
+
 	public AgentStep startBrowserStep(String url) {
+		checkExecution();
 		heartbeatService.touchRunning(runId);
 		return agentStepService.startStep(runId, nextStepOrder++, "BROWSER", abbreviate(url, 500));
 	}
 
 	public void completeBrowserStep(AgentStep step, String outputSummary) {
+		checkExecution();
 		agentStepService.completeStep(step.getId(), abbreviate(outputSummary, 500));
 		heartbeatService.touchRunning(runId);
 	}
 
 	public void failBrowserStep(AgentStep step, String errorMessage) {
+		checkExecution();
 		agentStepService.failStep(step.getId(), abbreviate(errorMessage, 500));
 		heartbeatService.touchRunning(runId);
 	}
@@ -47,6 +54,7 @@ public class AgentToolTraceRecorder {
 	}
 
 	public int claimStepOrder() {
+		checkExecution();
 		return nextStepOrder++;
 	}
 
@@ -79,6 +87,7 @@ public class AgentToolTraceRecorder {
 		if (value == null) {
 			return "";
 		}
-		return value.length() <= limit ? value : value.substring(0, limit - 3) + "...";
+		return value.codePointCount(0, value.length()) <= limit ? value
+				: value.substring(0, value.offsetByCodePoints(0, limit - 3)) + "...";
 	}
 }

@@ -1,29 +1,44 @@
 package com.agentflow.backend.knowledge.service;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+import org.apache.tika.exception.WriteLimitReachedException;
+import org.apache.tika.sax.BodyContentHandler;
 import org.springframework.ai.document.Document;
+import org.springframework.ai.reader.ExtractedTextFormatter;
 import org.springframework.ai.reader.tika.TikaDocumentReader;
-import org.springframework.ai.transformer.splitter.TokenTextSplitter;
 import org.springframework.ai.vectorstore.VectorStore;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.agentflow.backend.knowledge.model.KnowledgeUploadResponse;
+import com.agentflow.backend.ai.service.AiConfigurationGuard;
+import com.knuddels.jtokkit.Encodings;
+import com.knuddels.jtokkit.api.Encoding;
+import com.knuddels.jtokkit.api.EncodingType;
 
 @Service
 public class KnowledgeIngestionService {
 
 	private static final long MAX_FILE_SIZE = 10 * 1024 * 1024;
+	private static final int MAX_EXTRACTED_TEXT_CHARS = 2_000_000;
+	private static final int CHUNK_SIZE = 800;
+	private static final int MAX_CHUNKS = 1_000;
+	private static final int MAX_DOCUMENT_TOKENS = CHUNK_SIZE * MAX_CHUNKS;
+	// Encodings are thread-safe; reuse the same vocabulary across uploads.
+	private static final Encoding TEXT_ENCODING = Encodings.newLazyEncodingRegistry().getEncoding(EncodingType.CL100K_BASE);
 	private static final Set<String> ALLOWED_EXTENSIONS = Set.of("pdf", "docx", "txt", "md", "markdown");
 	private static final Map<String, Set<String>> ALLOWED_CONTENT_TYPES = Map.of(
 			"pdf", Set.of("application/pdf"),
@@ -33,37 +48,90 @@ public class KnowledgeIngestionService {
 			"markdown", Set.of("text/markdown", "text/plain"));
 
 	private final VectorStore knowledgeVectorStore;
-	private final TokenTextSplitter tokenTextSplitter = TokenTextSplitter.builder()
-			.withChunkSize(800)
-			.withMinChunkSizeChars(350)
-			.withMinChunkLengthToEmbed(10)
-			.withMaxNumChunks(1_000)
-			.withKeepSeparator(true)
-			.build();
+	private final AiConfigurationGuard configurationGuard;
+	private final TransactionTemplate ragTransactionTemplate;
 
-	public KnowledgeIngestionService(VectorStore knowledgeVectorStore) {
+	public KnowledgeIngestionService(VectorStore knowledgeVectorStore, AiConfigurationGuard configurationGuard,
+			@Qualifier("ragTransactionTemplate") TransactionTemplate ragTransactionTemplate) {
 		this.knowledgeVectorStore = knowledgeVectorStore;
+		this.configurationGuard = configurationGuard;
+		this.ragTransactionTemplate = ragTransactionTemplate;
 	}
 
 	public KnowledgeUploadResponse ingest(MultipartFile file) {
 		String fileName = validateAndGetFileName(file);
+		configurationGuard.requireEmbedding();
 		String contentType = file.getContentType() == null ? "" : file.getContentType();
 		String documentId = UUID.randomUUID().toString();
 		List<Document> documents = readDocuments(file, fileName);
-		List<Document> chunks = tokenTextSplitter.apply(addMetadata(documents, fileName, contentType, documentId));
+		List<Document> chunks = splitDocuments(addMetadata(documents, fileName, contentType, documentId));
 
 		if (chunks.isEmpty()) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The uploaded file contains no indexable text");
 		}
 
 		try {
-			knowledgeVectorStore.add(chunks);
+			// PgVectorStore writes multiple JDBC batches; commit the complete file or roll back every batch.
+			ragTransactionTemplate.executeWithoutResult(status -> knowledgeVectorStore.add(chunks));
 		} catch (RuntimeException exception) {
 			throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
 					"Could not index the file. Verify PGvector and embedding model configuration.", exception);
 		}
 
 		return new KnowledgeUploadResponse(fileName, chunks.size(), "INDEXED");
+	}
+
+	private List<Document> splitDocuments(List<Document> documents) {
+		long tokens = 0;
+		for (Document document : documents) {
+			// Uploaded marker strings such as <|endoftext|> are ordinary document text.
+			tokens += TEXT_ENCODING.countTokensOrdinary(document.getText());
+			if (tokens > MAX_DOCUMENT_TOKENS) {
+				throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
+						"The extracted document exceeds 800000 tokens. Split the file into smaller documents.");
+			}
+		}
+		List<Document> chunks = new ArrayList<>();
+		for (Document document : documents) {
+			String remaining = document.getText().strip();
+			while (StringUtils.hasText(remaining)) {
+				// A token may contain only part of a UTF-8 character. The bounded ordinary encoder
+				// backs off incomplete characters and reports the exact safe original-text prefix.
+				int end = TEXT_ENCODING.encodeOrdinary(remaining, CHUNK_SIZE).getLastProcessedCharacterIndex() + 1;
+				String prefix = remaining.substring(0, end);
+				int sentenceEnd = lastSentenceEnd(prefix);
+				if (sentenceEnd >= 350) {
+					end = sentenceEnd;
+					// Cutting at punctuation can change tokenization, so recheck this shorter prefix.
+					end = TEXT_ENCODING.encodeOrdinary(remaining.substring(0, end), CHUNK_SIZE)
+							.getLastProcessedCharacterIndex() + 1;
+				}
+				if (end <= 0) {
+					throw new IllegalStateException("Could not determine a safe document chunk boundary");
+				}
+				String content = remaining.substring(0, end);
+				if (StringUtils.hasText(content)) {
+					if (chunks.size() >= MAX_CHUNKS) {
+						throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
+								"The document exceeds 1000 chunks. Split the file into smaller documents.");
+					}
+					// Never drop a non-blank short document or tail just because it is under ten characters.
+					chunks.add(new Document(content, new HashMap<>(document.getMetadata())));
+				}
+				remaining = remaining.substring(end);
+			}
+		}
+		return chunks;
+	}
+
+	private int lastSentenceEnd(String text) {
+		for (int index = text.length() - 1; index >= 0; index--) {
+			char character = text.charAt(index);
+			if (character == '.' || character == '?' || character == '!' || character == '\n') {
+				return index + 1;
+			}
+		}
+		return -1;
 	}
 
 	private String validateAndGetFileName(MultipartFile file) {
@@ -96,8 +164,14 @@ public class KnowledgeIngestionService {
 					return fileName;
 				}
 			};
-			return new TikaDocumentReader(resource).read();
+			// Compressed documents can expand well beyond their upload size. Stop extraction instead of truncating.
+			return new TikaDocumentReader(resource, new BodyContentHandler(MAX_EXTRACTED_TEXT_CHARS),
+					ExtractedTextFormatter.defaults()).read();
 		} catch (IOException | RuntimeException exception) {
+			if (WriteLimitReachedException.isWriteLimitReached(exception)) {
+				throw new ResponseStatusException(HttpStatus.PAYLOAD_TOO_LARGE,
+						"The file exceeds 2000000 extracted text characters. Split the file into smaller documents.");
+			}
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The file could not be parsed as text", exception);
 		}
 	}

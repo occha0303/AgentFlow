@@ -29,6 +29,8 @@ public class BrowserService {
 			+ "[role='button'], [role='link'], [role='textbox']";
 	private static final int MAX_ELEMENTS = 40;
 	private static final int MAX_CONTENT = 3_000;
+	private static final int MAX_ELEMENT_NAME = 120;
+	private static final int MAX_ELEMENT_HREF = 300;
 	private static final double TIMEOUT_MS = 15_000;
 	private static final String SENSITIVE = "password|passcode|otp|captcha|credit.?card|card.?number|cvv|cvc|"
 			+ "api.?key|secret|token|payment|checkout|delete|login|sign.?in|bank|"
@@ -67,7 +69,8 @@ public class BrowserService {
 	}
 
 	/** Called only by BrowserWriteService after a stored human approval. */
-	BrowserActionResult executeApproved(BrowserActionPayload payload) {
+	BrowserActionResult executeApproved(BrowserActionPayload payload, Runnable executionCheck) {
+		executionCheck.run();
 		if (payload == null || payload.target() == null || payload.browserAction() == null) {
 			throw new IllegalArgumentException("Approved browser action payload is invalid");
 		}
@@ -77,14 +80,16 @@ public class BrowserService {
 				throw new IllegalStateException("Approved browser page changed");
 			}
 			Locator target = uniqueMatchingLocator(session.page(), payload.target());
-			validateTarget(session.page(), payload.target(), payload.browserAction());
-			session.actionWindow().set(payload.browserAction() != BrowserActionType.TYPE);
+			boolean allowFormPost = validateTarget(session.page(), payload.target(), payload.browserAction());
+			executionCheck.run(); // Reopening and target validation may outlast the Redis lease.
+			// Approval of an ordinary click is not approval of arbitrary same-origin POST requests.
+			session.actionWindow().set(allowFormPost);
 			try {
 				switch (payload.browserAction()) {
 					case CLICK, SUBMIT -> target.click();
 					case TYPE -> target.fill(payload.value());
 				}
-				if (payload.browserAction() != BrowserActionType.TYPE) {
+				if (allowFormPost) {
 					// A short, action-scoped window for same-origin POSTs triggered by the click.
 					session.page().waitForTimeout(500);
 				}
@@ -95,6 +100,7 @@ public class BrowserService {
 				throw blocked();
 			}
 			validateBrowserUrl(toUri(session.page().url()));
+			executionCheck.run();
 			return new BrowserActionResult(session.page().url(), session.page().title(),
 					shorten(session.page().locator("body").innerText().trim(), 400));
 		});
@@ -166,13 +172,14 @@ public class BrowserService {
 
 	private BrowserElement describe(Locator locator, String ref) {
 		String tag = String.valueOf(locator.evaluate("element => element.tagName.toLowerCase()"));
+		String inputType = attr(locator, "type").toLowerCase(Locale.ROOT);
 		String role = attr(locator, "role");
 		if (role.isBlank()) {
 			role = switch (tag) {
 				case "a" -> "link";
 				case "button" -> "button";
 				case "textarea" -> "textbox";
-				case "input" -> switch (attr(locator, "type").toLowerCase(Locale.ROOT)) {
+				case "input" -> switch (inputType) {
 					case "button", "submit", "reset" -> "button";
 					case "checkbox" -> "checkbox";
 					default -> "textbox";
@@ -181,9 +188,17 @@ public class BrowserService {
 				default -> "";
 			};
 		}
-		return new BrowserElement(ref, tag, role, shorten(locator.innerText().trim(), 120),
-				shorten(attr(locator, "aria-label"), 120), attr(locator, "type").toLowerCase(Locale.ROOT),
-				shorten(attr(locator, "href"), 300));
+		return new BrowserElement(ref, tag, role, shorten(elementText(locator, tag, inputType), MAX_ELEMENT_NAME),
+				shorten(attr(locator, "aria-label"), MAX_ELEMENT_NAME), inputType,
+				shorten(attr(locator, "href"), MAX_ELEMENT_HREF));
+	}
+
+	private String elementText(Locator locator, String tag, String inputType) {
+		// Native input buttons display their value, not innerText. Never read ordinary input values.
+		if ("input".equals(tag) && ("button".equals(inputType) || "submit".equals(inputType) || "reset".equals(inputType))) {
+			return attr(locator, "value");
+		}
+		return locator.innerText().trim();
 	}
 
 	private Locator uniqueMatchingLocator(Page page, BrowserElement descriptor) {
@@ -228,23 +243,46 @@ public class BrowserService {
 				&& a.href().equals(b.href());
 	}
 
-	private void validateTarget(Page page, BrowserElement element, BrowserActionType action) {
+	/** Return true only for a verified demo-form submission that may issue same-origin POSTs. */
+	private boolean validateTarget(Page page, BrowserElement element, BrowserActionType action) {
 		Locator target = uniqueMatchingLocator(page, element);
-		String context = (page.url() + " " + page.title() + " " + element.text() + " "
-				+ element.ariaLabel() + " " + element.href() + " " + attr(target, "name")
+		String text = elementText(target, element.tag(), element.inputType());
+		String ariaLabel = attr(target, "aria-label");
+		String href = attr(target, "href");
+		String pageContext = (page.url() + " " + page.title()).toLowerCase(Locale.ROOT);
+		String context = (pageContext + " " + text + " "
+				+ ariaLabel + " " + href + " " + attr(target, "name")
 				+ " " + attr(target, "placeholder") + " " + attr(target, "autocomplete")).toLowerCase(Locale.ROOT);
 		if (context.matches("(?s).*?(" + SENSITIVE + ").*")) {
 			throw new IllegalArgumentException("Browser action blocked: sensitive page or target");
+		}
+		// A shortened snapshot cannot prove that the undisplayed part is still the approved target.
+		// Keep reads bounded, but fail closed for writes rather than compare truncated identities.
+		if (text.codePointCount(0, text.length()) > MAX_ELEMENT_NAME
+				|| ariaLabel.codePointCount(0, ariaLabel.length()) > MAX_ELEMENT_NAME
+				|| href.codePointCount(0, href.length()) > MAX_ELEMENT_HREF) {
+			throw new IllegalArgumentException("Browser action blocked: target identity is too long to verify safely");
+		}
+		if (!text.equals(element.text()) || !ariaLabel.equals(element.ariaLabel()) || !href.equals(element.href())) {
+			throw new IllegalStateException("Approved browser target changed or disappeared");
 		}
 		if ("_blank".equalsIgnoreCase(attr(target, "target"))) {
 			throw new IllegalArgumentException("Browser action blocked: multiple tabs are not supported");
 		}
 		Locator form = target.locator("xpath=ancestor::form");
-		if (form.count() == 1) {
+		int formCount = form.count();
+		if (formCount == 1) {
 			String formText = form.innerText().toLowerCase(Locale.ROOT);
-			String formAction = attr(form, "action");
+			// A submit button can override its form's action and target.
+			String formAction = attr(target, "formaction");
+			if (formAction.isBlank()) formAction = attr(form, "action");
+			String formTarget = attr(target, "formtarget");
+			if (formTarget.isBlank()) formTarget = attr(form, "target");
+			if ("_blank".equalsIgnoreCase(formTarget)) {
+				throw new IllegalArgumentException("Browser action blocked: multiple tabs are not supported");
+			}
 			if (form.locator("input[type='password'], input[autocomplete^='cc-']").count() > 0
-					|| formText.matches("(?s).*?(" + SENSITIVE + ").*")) {
+					|| (formText + " " + formAction.toLowerCase(Locale.ROOT)).matches("(?s).*?(" + SENSITIVE + ").*")) {
 				throw new IllegalArgumentException("Browser action blocked: sensitive form");
 			}
 			if (!formAction.isBlank()) {
@@ -255,26 +293,31 @@ public class BrowserService {
 				}
 			}
 		}
+		boolean submitControl = (element.tag().equals("button")
+				&& (element.inputType().isBlank() || element.inputType().equals("submit")))
+				|| (element.tag().equals("input") && element.inputType().equals("submit"));
+		boolean submitting = action == BrowserActionType.SUBMIT
+				|| (action == BrowserActionType.CLICK && formCount == 1 && submitControl);
 		if (action == BrowserActionType.TYPE) {
 			if (!(element.tag().equals("textarea") || (element.tag().equals("input")
 					&& (element.inputType().isBlank() || element.inputType().equals("text")
 							|| element.inputType().equals("search"))))) {
 				throw new IllegalArgumentException("Browser TYPE supports ordinary text fields only");
 			}
-		} else if (action == BrowserActionType.SUBMIT) {
-			if (!(element.tag().equals("button") || element.tag().equals("input"))
-					|| !(element.inputType().isBlank() || element.inputType().equals("submit"))) {
+		} else if (submitting) {
+			if (!submitControl) {
 				throw new IllegalArgumentException("Browser SUBMIT requires a submit button");
 			}
-			if (!context.contains("demo") && !context.contains("example")) {
+			if (!pageContext.contains("demo") && !pageContext.contains("example")) {
 				throw new IllegalArgumentException("Browser SUBMIT is limited to public demo forms");
 			}
-			if (form.count() != 1) {
+			if (formCount != 1) {
 				throw new IllegalArgumentException("Browser SUBMIT blocked: not a safe demo form");
 			}
 		} else if (!(element.role().equals("button") || element.role().equals("link"))) {
 			throw new IllegalArgumentException("Browser CLICK requires a button or link");
 		}
+		return submitting;
 	}
 
 	private void validateValue(BrowserActionType action, String value) {
@@ -319,7 +362,8 @@ public class BrowserService {
 	}
 
 	private String shorten(String text, int limit) {
-		return text.length() <= limit ? text : text.substring(0, limit - 3) + "...";
+		return text.codePointCount(0, text.length()) <= limit ? text
+				: text.substring(0, text.offsetByCodePoints(0, limit - 3)) + "...";
 	}
 
 	private IllegalArgumentException blocked() {

@@ -34,8 +34,10 @@ public class BrowserWriteTool {
 			@ToolParam(description = "An element ref from the prior BrowserTool snapshot, such as e1") String elementRef,
 			@ToolParam(description = "CLICK, TYPE, or SUBMIT") BrowserActionType action,
 			@ToolParam(description = "Plain text for TYPE; empty for CLICK or SUBMIT") String value) {
+		traceRecorder.checkExecution();
 		BrowserActionPayload payload = browserService.prepareAction(url, elementRef, action, value,
 				traceRecorder.browserSnapshotFor(url));
+		traceRecorder.checkExecution();
 		AgentApproval approval = approvalService.prepareBrowserAction(traceRecorder.runId(),
 				traceRecorder.claimStepOrder(), payload);
 		traceRecorder.markApprovalPrepared();

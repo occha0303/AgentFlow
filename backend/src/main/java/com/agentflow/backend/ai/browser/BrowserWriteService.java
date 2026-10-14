@@ -27,7 +27,8 @@ public class BrowserWriteService {
 		this.browserService = browserService;
 	}
 
-	public BrowserActionResult executeApprovedBrowserAction(Long approvalId, Long runId) {
+	public BrowserActionResult executeApprovedBrowserAction(Long approvalId, Long runId, Runnable executionCheck) {
+		executionCheck.run();
 		AgentApproval approval = approvalMapper.selectById(approvalId);
 		AgentRun run = runMapper.selectById(runId);
 		if (approval == null || run == null || !runId.equals(approval.getRunId())
@@ -41,7 +42,7 @@ public class BrowserWriteService {
 			if (payload.browserAction() == null || !approval.getActionType().equals("BROWSER_" + payload.browserAction().name())) {
 				throw new IllegalStateException("Approved browser action type does not match payload");
 			}
-			return browserService.executeApproved(payload);
+			return browserService.executeApproved(payload, executionCheck);
 		} catch (JsonProcessingException exception) {
 			throw new IllegalStateException("Approved browser action payload is invalid", exception);
 		}

@@ -17,6 +17,8 @@ import com.agentflow.backend.ai.model.AgentAiExecutionResult;
 import com.agentflow.backend.ai.browser.BrowserActionResult;
 import com.agentflow.backend.ai.browser.BrowserWriteService;
 import com.agentflow.backend.ai.service.AgentAiService;
+import com.agentflow.backend.ai.service.AiConfigurationGuard;
+import com.agentflow.backend.ai.service.AiFailureMessages;
 import com.agentflow.backend.ai.trace.AgentToolTraceRecorder;
 import com.agentflow.backend.approval.model.AgentApproval;
 import com.agentflow.backend.approval.model.AgentApprovalStatus;
@@ -46,13 +48,15 @@ public class AgentRunService {
 	private final BrowserWriteService browserWriteService;
 	private final RunHeartbeatService heartbeatService;
 	private final RunEventPublisher events;
+	private final AiConfigurationGuard configurationGuard;
 	private final TransactionTemplate transactionTemplate;
 
 	public AgentRunService(AgentTaskMapper agentTaskMapper, AgentRunMapper agentRunMapper,
 			AgentRunExecutionProducer agentRunExecutionProducer, AgentStepService agentStepService,
 			AgentAiService agentAiService, AgentApprovalService approvalService, MockWriteService mockWriteService,
 			BrowserWriteService browserWriteService, RunHeartbeatService heartbeatService,
-			PlatformTransactionManager transactionManager, RunEventPublisher events) {
+			PlatformTransactionManager transactionManager, RunEventPublisher events,
+			AiConfigurationGuard configurationGuard) {
 		this.agentTaskMapper = agentTaskMapper;
 		this.agentRunMapper = agentRunMapper;
 		this.agentRunExecutionProducer = agentRunExecutionProducer;
@@ -63,6 +67,7 @@ public class AgentRunService {
 		this.browserWriteService = browserWriteService;
 		this.heartbeatService = heartbeatService;
 		this.events = events;
+		this.configurationGuard = configurationGuard;
 		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
@@ -70,6 +75,7 @@ public class AgentRunService {
 		if (agentTaskMapper.selectById(taskId) == null) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Task not found");
 		}
+		configurationGuard.requireChat();
 
 		AgentRun run = new AgentRun();
 		run.setTaskId(taskId);
@@ -78,14 +84,7 @@ public class AgentRunService {
 		agentRunMapper.insert(run);
 		events.runStatus(run);
 
-		try {
-			agentRunExecutionProducer.send(run.getRunId());
-		} catch (RuntimeException exception) {
-			markQueuedRunAsFailed(run.getRunId(), "Agent run could not be queued");
-			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-					"Agent run could not be queued", exception);
-		}
-
+		dispatchInitialRun(run.getRunId());
 		return run;
 	}
 
@@ -106,6 +105,7 @@ public class AgentRunService {
 			if (agentTaskMapper.selectById(original.getTaskId()) == null) {
 				throw new ResponseStatusException(HttpStatus.CONFLICT, "The related task no longer exists");
 			}
+			configurationGuard.requireChat();
 			AgentRun newRun = new AgentRun();
 			newRun.setTaskId(original.getTaskId());
 			newRun.setRetryOfRunId(failedRunId);
@@ -116,13 +116,7 @@ public class AgentRunService {
 		});
 		if (retry == null) throw new IllegalStateException("Could not create retry run");
 		events.runStatus(retry);
-		try {
-			agentRunExecutionProducer.send(retry.getRunId());
-		} catch (RuntimeException exception) {
-			markQueuedRunAsFailed(retry.getRunId(), "Retry run could not be queued");
-			throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-					"Retry run could not be queued", exception);
-		}
+		dispatchInitialRun(retry.getRunId());
 		return retry;
 	}
 
@@ -152,7 +146,8 @@ public class AgentRunService {
 		return true;
 	}
 
-	public void executeRun(Long runId) {
+	public void executeRun(Long runId, Runnable executionCheck) {
+		java.util.Objects.requireNonNull(executionCheck).run();
 		AgentRun run = agentRunMapper.selectById(runId);
 
 		if (run == null) {
@@ -172,7 +167,7 @@ public class AgentRunService {
 		}
 
 		if (run.getStatus() == AgentRunStatus.WAITING_APPROVAL) {
-			resumeApprovedRun(runId);
+			resumeApprovedRun(runId, executionCheck);
 			return;
 		}
 
@@ -183,6 +178,7 @@ public class AgentRunService {
 		}
 
 		LocalDateTime startedAt = LocalDateTime.now();
+		executionCheck.run();
 		int startedRows = agentRunMapper.update(null, new LambdaUpdateWrapper<AgentRun>()
 				.eq(AgentRun::getRunId, runId)
 				.eq(AgentRun::getStatus, AgentRunStatus.QUEUED)
@@ -198,26 +194,29 @@ public class AgentRunService {
 
 		AgentStep currentStep = null;
 		AgentToolTraceRecorder traceRecorder = new AgentToolTraceRecorder(runId, agentStepService,
-				heartbeatService, 3);
+				heartbeatService, 3, executionCheck);
 		try {
+			executionCheck.run();
 			AgentTask task = agentTaskMapper.selectById(run.getTaskId());
 
 			if (task == null) {
 				currentStep = agentStepService.startStep(runId, 1, "PLAN", "Load the related task");
 				String errorMessage = "The related task no longer exists";
 				agentStepService.failStep(currentStep.getId(), errorMessage);
-				finishRun(runId, AgentRunStatus.FAILED, errorMessage);
+				finishRun(runId, AgentRunStatus.FAILED, errorMessage, executionCheck);
 				return;
 			}
 
 			currentStep = agentStepService.startStep(runId, 1, "PLAN", task.getTitle());
 			Thread.sleep(300);
+			executionCheck.run();
 			agentStepService.completeStep(currentStep.getId(), "Prepare LLM execution");
 			heartbeatService.touchRunning(runId);
 
 			currentStep = agentStepService.startStep(runId, 2, "EXECUTE", task.getTitle());
 			heartbeatService.touchRunning(runId);
 			AgentAiExecutionResult executionResult = agentAiService.execute(task.getTitle(), traceRecorder);
+			executionCheck.run();
 			heartbeatService.touchRunning(runId);
 			if (traceRecorder.approvalPrepared()) {
 				logger.info("Run {} paused for user approval; Consumer is returning", runId);
@@ -239,18 +238,21 @@ public class AgentRunService {
 			currentStep = agentStepService.startStep(runId, traceRecorder.nextStepOrder(), "FINALIZE", "Persist the LLM result");
 			heartbeatService.touchRunning(runId);
 			Thread.sleep(300);
+			executionCheck.run();
 			agentStepService.completeStep(currentStep.getId(), "LLM result saved");
 			heartbeatService.touchRunning(runId);
-			finishRun(runId, AgentRunStatus.COMPLETED, null, resultText);
+			finishRun(runId, AgentRunStatus.COMPLETED, null, resultText, executionCheck);
 		} catch (InterruptedException exception) {
+			executionCheck.run(); // Lease loss leaves RUNNING for Recovery; never write as an old owner.
 			Thread.currentThread().interrupt();
 			logger.warn("Agent run {} was interrupted", runId, exception);
 			String errorMessage = "Agent run was interrupted";
 			if (currentStep != null) {
 				agentStepService.failStep(currentStep.getId(), errorMessage);
 			}
-			finishRun(runId, AgentRunStatus.FAILED, errorMessage);
+			finishRun(runId, AgentRunStatus.FAILED, errorMessage, executionCheck);
 		} catch (RuntimeException exception) {
+			executionCheck.run();
 			if (traceRecorder.approvalPrepared()) {
 				logger.info("Run {} paused for user approval after tool preparation", runId);
 				return;
@@ -261,17 +263,19 @@ public class AgentRunService {
 			if (currentStep != null) {
 				agentStepService.failStep(currentStep.getId(), errorMessage);
 			}
-			finishRun(runId, AgentRunStatus.FAILED, errorMessage);
+			finishRun(runId, AgentRunStatus.FAILED, errorMessage, executionCheck);
 		}
 	}
 
-	private void resumeApprovedRun(Long runId) {
+	private void resumeApprovedRun(Long runId, Runnable executionCheck) {
+		executionCheck.run();
 		List<AgentApproval> approvals = approvalService.getApprovalsForRun(runId);
 		if (approvals.isEmpty() || approvals.get(0).getStatus() != AgentApprovalStatus.APPROVED) {
 			logger.info("Ignoring resume message for run {} without an approved action", runId);
 			return;
 		}
 		AgentApproval approval = approvals.get(0);
+		executionCheck.run();
 		int claimed = agentRunMapper.update(null, new LambdaUpdateWrapper<AgentRun>()
 				.eq(AgentRun::getRunId, runId)
 				.eq(AgentRun::getStatus, AgentRunStatus.WAITING_APPROVAL)
@@ -285,6 +289,7 @@ public class AgentRunService {
 
 		AgentStep currentStep = null;
 		try {
+			executionCheck.run();
 			AgentStep approvalStep = agentStepService.getStepsForRun(runId).stream()
 					.filter(step -> step.getId().equals(approval.getStepId()))
 					.findFirst()
@@ -300,50 +305,62 @@ public class AgentRunService {
 					browserAction ? "BROWSER_ACTION" : "WRITE ACTION", approval.getActionSummary());
 			heartbeatService.touchRunning(runId);
 			String result;
+			executionCheck.run();
 			if (browserAction) {
-				BrowserActionResult browserResult = browserWriteService.executeApprovedBrowserAction(approval.getId(), runId);
+				BrowserActionResult browserResult = browserWriteService.executeApprovedBrowserAction(approval.getId(), runId,
+						executionCheck);
+				executionCheck.run();
 				result = "Browser action completed at " + browserResult.url() + " (" + browserResult.title() + ")";
 				String summary = "URL: " + browserResult.url() + " | Title: " + browserResult.title()
 						+ " | Result: " + browserResult.contentSummary();
-				agentStepService.completeStep(currentStep.getId(), summary.substring(0, Math.min(500, summary.length())));
+				agentStepService.completeStep(currentStep.getId(), summary);
 			} else {
 				result = mockWriteService.executeApprovedAction(approval.getId(), runId);
+				executionCheck.run();
 				agentStepService.completeStep(currentStep.getId(), "Mock publication completed on demo platform");
 			}
 			heartbeatService.touchRunning(runId);
+			executionCheck.run();
 			currentStep = agentStepService.startStep(runId, approvalStep.getStepOrder() + 2,
 					"FINALIZE", "Persist approved action result");
 			heartbeatService.touchRunning(runId);
 			agentStepService.completeStep(currentStep.getId(), "Approved action result saved");
 			heartbeatService.touchRunning(runId);
-			finishRun(runId, AgentRunStatus.COMPLETED, null, result);
+			finishRun(runId, AgentRunStatus.COMPLETED, null, result, executionCheck);
 		} catch (RuntimeException exception) {
+			executionCheck.run();
 			logger.warn("Approved action failed for run {}: {}", runId, exception.getClass().getSimpleName());
 			String reason = exception.getMessage() == null ? "Approved action failed"
 					: exception.getMessage();
-			if (reason.length() > 500) reason = reason.substring(0, 497) + "...";
 			if (currentStep != null) {
 				agentStepService.failStep(currentStep.getId(), reason);
 			}
-			finishRun(runId, AgentRunStatus.FAILED, reason);
+			finishRun(runId, AgentRunStatus.FAILED, reason, executionCheck);
 		}
 	}
 
-	private void markQueuedRunAsFailed(Long runId, String errorMessage) {
-		int updated = agentRunMapper.update(null, new LambdaUpdateWrapper<AgentRun>()
-				.eq(AgentRun::getRunId, runId)
-				.eq(AgentRun::getStatus, AgentRunStatus.QUEUED)
-				.set(AgentRun::getStatus, AgentRunStatus.FAILED)
-				.set(AgentRun::getErrorMessage, errorMessage)
-				.set(AgentRun::getFinishedAt, LocalDateTime.now()));
-		if (updated == 1) publishTerminal(runId);
+	private void dispatchInitialRun(Long runId) {
+		try {
+			agentRunExecutionProducer.send(runId);
+		} catch (RuntimeException exception) {
+			// The Run is already durable. Preserve it and return 202 + runId even if ACK is lost.
+			// QUEUED rows will be republished; never overwrite a Consumer's status or replay work here.
+			logger.warn("Initial MQ delivery for accepted run {} was not confirmed; queued dispatch repair will retry ({})",
+					runId, exception.getClass().getSimpleName());
+		}
 	}
 
-	private void finishRun(Long runId, AgentRunStatus status, String errorMessage) {
-		finishRun(runId, status, errorMessage, null);
+	private void finishRun(Long runId, AgentRunStatus status, String errorMessage, Runnable executionCheck) {
+		finishRun(runId, status, errorMessage, null, executionCheck);
 	}
 
-	private void finishRun(Long runId, AgentRunStatus status, String errorMessage, String resultText) {
+	private void finishRun(Long runId, AgentRunStatus status, String errorMessage, String resultText,
+			Runnable executionCheck) {
+		executionCheck.run();
+		String safeError = errorMessage;
+		if (safeError != null && safeError.codePointCount(0, safeError.length()) > 500) {
+			safeError = safeError.substring(0, safeError.offsetByCodePoints(0, 497)) + "...";
+		}
 		LambdaUpdateWrapper<AgentRun> updateWrapper = new LambdaUpdateWrapper<AgentRun>()
 				.eq(AgentRun::getRunId, runId)
 				.eq(AgentRun::getStatus, AgentRunStatus.RUNNING)
@@ -351,15 +368,23 @@ public class AgentRunService {
 				.set(AgentRun::getFinishedAt, LocalDateTime.now());
 
 		if (status == AgentRunStatus.FAILED) {
-			updateWrapper.set(AgentRun::getErrorMessage, errorMessage);
+			updateWrapper.set(AgentRun::getErrorMessage, safeError);
 		}
 		if (status == AgentRunStatus.COMPLETED) {
 			updateWrapper.set(AgentRun::getResultText, resultText);
 		}
 
-		int updatedRows = agentRunMapper.update(null, updateWrapper);
+		String finalError = safeError;
+		Integer updatedRows = transactionTemplate.execute(transaction -> {
+			int updated = agentRunMapper.update(null, updateWrapper);
+			if (updated == 1 && status == AgentRunStatus.FAILED) {
+				// A failed approval resume may leave Steps waiting after the Run became RUNNING.
+				agentStepService.failUnfinishedStepsForRun(runId, finalError);
+			}
+			return updated;
+		});
 
-		if (updatedRows == 0) {
+		if (!Integer.valueOf(1).equals(updatedRows)) {
 			logger.info("Agent run {} was already finished; final update was ignored", runId);
 		} else {
 			publishTerminal(runId);
@@ -377,15 +402,16 @@ public class AgentRunService {
 				: "Tools Used: " + String.join(", ", usedTools) + ". ";
 		String detailSummary = createDetailSummary(toolUsageDetails, 240);
 		String prefix = toolSummary + detailSummary;
-		if (prefix.length() >= 497) {
-			return prefix.substring(0, 497) + "...";
+		int prefixLength = prefix.codePointCount(0, prefix.length());
+		if (prefixLength >= 497) {
+			return prefix.substring(0, prefix.offsetByCodePoints(0, 497)) + "...";
 		}
 		String normalizedResult = resultText.trim();
-		int resultLimit = 500 - prefix.length();
-		if (normalizedResult.length() <= resultLimit) {
+		int resultLimit = 500 - prefixLength;
+		if (normalizedResult.codePointCount(0, normalizedResult.length()) <= resultLimit) {
 			return prefix + normalizedResult;
 		}
-		return prefix + normalizedResult.substring(0, resultLimit - 3) + "...";
+		return prefix + normalizedResult.substring(0, normalizedResult.offsetByCodePoints(0, resultLimit - 3)) + "...";
 	}
 
 	private String createDetailSummary(List<String> toolUsageDetails, int limit) {
@@ -394,10 +420,13 @@ public class AgentRunService {
 		}
 
 		String details = String.join(" | ", toolUsageDetails) + ". ";
-		return details.length() <= limit ? details : details.substring(0, limit - 3) + "...";
+		return details.codePointCount(0, details.length()) <= limit ? details
+				: details.substring(0, details.offsetByCodePoints(0, limit - 3)) + "...";
 	}
 
 	private String describeAiFailure(RuntimeException exception) {
+		String providerFailure = AiFailureMessages.describeProviderFailure(exception);
+		if (providerFailure != null) return providerFailure;
 		String message = exception.getMessage() == null ? "" : exception.getMessage().toLowerCase();
 		if (message.contains("calculatortool") || message.contains("divide by zero")) {
 			return "CalculatorTool failed: cannot divide by zero";

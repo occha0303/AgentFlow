@@ -47,6 +47,7 @@ public class WebSearchTool {
 
 	private String abbreviate(String value, int limit) {
 		String normalized = value == null ? "" : value.trim();
-		return normalized.length() <= limit ? normalized : normalized.substring(0, limit - 3) + "...";
+		return normalized.codePointCount(0, normalized.length()) <= limit ? normalized
+				: normalized.substring(0, normalized.offsetByCodePoints(0, limit - 3)) + "...";
 	}
 }

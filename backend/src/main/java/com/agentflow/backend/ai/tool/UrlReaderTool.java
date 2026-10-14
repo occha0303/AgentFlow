@@ -27,6 +27,7 @@ public class UrlReaderTool {
 	}
 
 	private String abbreviate(String value, int limit) {
-		return value.length() <= limit ? value : value.substring(0, limit - 3) + "...";
+		return value.codePointCount(0, value.length()) <= limit ? value
+				: value.substring(0, value.offsetByCodePoints(0, limit - 3)) + "...";
 	}
 }

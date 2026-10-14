@@ -75,7 +75,7 @@ public class RunRecoveryScheduler {
 				}
 				Boolean recovered = transactionTemplate.execute(status -> {
 					if (runMapper.update(null, update) != 1) return false;
-					stepService.failRunningStepsForRun(run.getRunId(), STEP_ERROR);
+					stepService.failUnfinishedStepsForRun(run.getRunId(), STEP_ERROR);
 					return true;
 				});
 				if (Boolean.TRUE.equals(recovered)) {

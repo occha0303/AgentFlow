@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import com.agentflow.backend.knowledge.model.KnowledgeResult;
+import com.agentflow.backend.ai.service.AiConfigurationGuard;
 
 @Service
 public class KnowledgeSearchService {
@@ -16,15 +17,18 @@ public class KnowledgeSearchService {
 	private static final int TOP_K = 5;
 
 	private final VectorStore knowledgeVectorStore;
+	private final AiConfigurationGuard configurationGuard;
 
-	public KnowledgeSearchService(VectorStore knowledgeVectorStore) {
+	public KnowledgeSearchService(VectorStore knowledgeVectorStore, AiConfigurationGuard configurationGuard) {
 		this.knowledgeVectorStore = knowledgeVectorStore;
+		this.configurationGuard = configurationGuard;
 	}
 
 	public List<KnowledgeResult> search(String query) {
 		if (!StringUtils.hasText(query)) {
 			throw new IllegalArgumentException("KnowledgeSearchTool failed: search query must not be blank");
 		}
+		configurationGuard.requireEmbedding();
 
 		try {
 			return knowledgeVectorStore.similaritySearch(SearchRequest.builder().query(query.trim()).topK(TOP_K).build())
