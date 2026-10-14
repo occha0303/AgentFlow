@@ -3,6 +3,8 @@ package com.agentflow.backend.task.service;
 import java.util.List;
 
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.agentflow.backend.task.mapper.AgentTaskMapper;
 import com.agentflow.backend.task.model.AgentTask;
@@ -22,7 +24,12 @@ public class AgentTaskService {
 	}
 
 	public AgentTask createTask(String title) {
-		AgentTask task = new AgentTask(null, title, AgentTaskStatus.CREATED);
+		String normalizedTitle = title == null ? "" : title.strip();
+		if (normalizedTitle.isBlank() || normalizedTitle.codePointCount(0, normalizedTitle.length()) > 255) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+					"Task title must contain 1 to 255 characters");
+		}
+		AgentTask task = new AgentTask(null, normalizedTitle, AgentTaskStatus.CREATED);
 		agentTaskMapper.insert(task);
 		return task;
 	}

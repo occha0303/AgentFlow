@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -36,8 +38,12 @@ public class AgentTaskController {
 	}
 
 	@PostMapping
-	public AgentTask createTask(@RequestBody Map<String, String> request) {
-		return agentTaskService.createTask(request.get("title"));
+	public AgentTask createTask(@RequestBody Map<String, Object> request) {
+		Object title = request.get("title");
+		if (title != null && !(title instanceof String)) {
+			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Task title must be a string");
+		}
+		return agentTaskService.createTask((String) title);
 	}
 
 	@PostMapping("/{taskId}/run")
