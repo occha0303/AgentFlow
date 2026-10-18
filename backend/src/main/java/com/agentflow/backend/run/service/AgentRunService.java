@@ -233,7 +233,8 @@ public class AgentRunService {
 				throw new IllegalStateException("LLM returned an empty response");
 			}
 			agentStepService.completeStep(currentStep.getId(),
-					createOutputSummary(resultText, executionResult.usedTools(), executionResult.toolUsageDetails()));
+					createOutputSummary(resultText, executionResult.usedTools(), executionResult.toolUsageDetails(),
+							executionResult.metadata().diagnosticSummary()));
 
 			currentStep = agentStepService.startStep(runId, traceRecorder.nextStepOrder(), "FINALIZE", "Persist the LLM result");
 			heartbeatService.touchRunning(runId);
@@ -397,11 +398,12 @@ public class AgentRunService {
 		events.resultReady(completed);
 	}
 
-	private String createOutputSummary(String resultText, List<String> usedTools, List<String> toolUsageDetails) {
+	private String createOutputSummary(String resultText, List<String> usedTools, List<String> toolUsageDetails,
+			String modelDiagnostics) {
 		String toolSummary = usedTools.isEmpty() ? "Tools Used: none. "
 				: "Tools Used: " + String.join(", ", usedTools) + ". ";
 		String detailSummary = createDetailSummary(toolUsageDetails, 240);
-		String prefix = toolSummary + detailSummary;
+		String prefix = toolSummary + modelDiagnostics + detailSummary;
 		int prefixLength = prefix.codePointCount(0, prefix.length());
 		if (prefixLength >= 497) {
 			return prefix.substring(0, prefix.offsetByCodePoints(0, 497)) + "...";

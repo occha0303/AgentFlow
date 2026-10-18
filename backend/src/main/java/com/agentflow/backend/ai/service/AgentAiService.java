@@ -9,8 +9,11 @@ import org.springframework.ai.model.tool.ToolCallLimitExceededException;
 import org.springframework.ai.support.ToolCallbacks;
 import org.springframework.ai.tool.ToolCallback;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.jspecify.annotations.Nullable;
 
 import com.agentflow.backend.ai.model.AgentAiExecutionResult;
+import com.agentflow.backend.ai.model.AgentAiResponseMetadata;
 import com.agentflow.backend.ai.browser.BrowserService;
 import com.agentflow.backend.ai.trace.AgentToolTraceRecorder;
 import com.agentflow.backend.ai.tool.BrowserTool;
@@ -27,9 +30,11 @@ import com.agentflow.backend.ai.web.UrlReaderService;
 import com.agentflow.backend.ai.web.search.SearchService;
 import com.agentflow.backend.knowledge.service.KnowledgeSearchService;
 import com.agentflow.backend.approval.service.AgentApprovalService;
+import com.agentflow.backend.ai.qa.QaModelBudget;
 
 @Service
 public class AgentAiService {
+	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AgentAiService.class);
 
 	private static final Pattern EXPLICIT_WEB_URL = Pattern.compile("(?i)\\bhttps?://\\S+");
 	private static final Pattern MOCK_PUBLISH_TASK = Pattern.compile("(?i)\\bpublish\\b.*\\bdemo platform\\b");
@@ -42,18 +47,30 @@ public class AgentAiService {
 	private final BrowserService browserService;
 	private final AgentApprovalService approvalService;
 	private final AiConfigurationGuard configurationGuard;
+	private final QaModelBudget qaBudget;
 
 	public AgentAiService(ChatClient.Builder chatClientBuilder, SearchService searchService, UrlReaderService urlReaderService,
 			KnowledgeSearchService knowledgeSearchService, BrowserService browserService,
 			AgentApprovalService approvalService, AiConfigurationGuard configurationGuard) {
+		this(chatClientBuilder, searchService, urlReaderService, knowledgeSearchService, browserService,
+				approvalService, configurationGuard, null);
+	}
+
+	@Autowired
+	public AgentAiService(ChatClient.Builder chatClientBuilder, SearchService searchService, UrlReaderService urlReaderService,
+			KnowledgeSearchService knowledgeSearchService, BrowserService browserService,
+			AgentApprovalService approvalService, AiConfigurationGuard configurationGuard, @Nullable QaModelBudget qaBudget) {
 		this.searchService = searchService;
 		this.urlReaderService = urlReaderService;
 		this.knowledgeSearchService = knowledgeSearchService;
 		this.browserService = browserService;
 		this.approvalService = approvalService;
 		this.configurationGuard = configurationGuard;
+		this.qaBudget = qaBudget;
 		this.chatClient = chatClientBuilder
-				.defaultSystem("You are AgentFlow's task execution agent. Use CalculatorTool for exact math and "
+				.defaultSystem(qaBudget != null
+						? "You are AgentFlow's local QA agent. Answer directly when no tool is needed. Only CalculatorTool is available for exact arithmetic."
+						: "You are AgentFlow's task execution agent. Use CalculatorTool for exact math and "
 						+ "always use CurrentTimeTool for current time or date. Use WebSearchTool for latest, current, "
 						+ "recent, or public external facts, and UrlReaderTool only when search snippets are insufficient. "
 						+ "Use BrowserTool only when the user provides a specific public URL or requires rendered page state; "
@@ -71,11 +88,21 @@ public class AgentAiService {
 	}
 
 	public AgentAiExecutionResult execute(String task, AgentToolTraceRecorder traceRecorder) {
+		if (qaBudget == null) return executeModel(task, traceRecorder);
+		try (var scope = qaBudget.begin(traceRecorder.runId())) {
+			var result = executeModel(task, traceRecorder);
+			scope.succeeded();
+			return result;
+		}
+	}
+
+	private AgentAiExecutionResult executeModel(String task, AgentToolTraceRecorder traceRecorder) {
 		traceRecorder.checkExecution();
 		configurationGuard.requireChat();
 		ToolUsageRecorder toolUsageRecorder = new ToolUsageRecorder();
 		Object[] tools = createTools(task, toolUsageRecorder, traceRecorder);
 		ToolCallback[] guardedTools = java.util.Arrays.stream(ToolCallbacks.from(tools))
+				.map(tool -> qaBudget == null ? tool : qaBudget.guardCalculator(tool, toolUsageRecorder))
 				.map(tool -> new GuardedToolCallback(tool, traceRecorder::checkExecution))
 				.toArray(ToolCallback[]::new);
 		ChatResponse response = chatClient.prompt()
@@ -95,11 +122,15 @@ public class AgentAiService {
 			throw new IllegalStateException(AiFailureMessages.TOOL_CALL_LIMIT);
 		}
 		String resultText = result.getOutput().getText();
+		var metadata = AgentAiResponseMetadata.from(response);
+		if (qaBudget != null) metadata = qaBudget.responseMetadata(metadata);
+		log.info("AI_RESPONSE runId={} {}", traceRecorder.runId(), metadata.diagnosticSummary());
 		return new AgentAiExecutionResult(resultText, toolUsageRecorder.getUsedTools(),
-				toolUsageRecorder.getUsageDetails());
+				toolUsageRecorder.getUsageDetails(), metadata);
 	}
 
 	private Object[] createTools(String task, ToolUsageRecorder toolUsageRecorder, AgentToolTraceRecorder traceRecorder) {
+		if (qaBudget != null) return new Object[] { new CalculatorTool(toolUsageRecorder) };
 		java.util.List<Object> tools = new java.util.ArrayList<>(java.util.List.of(
 				new CalculatorTool(toolUsageRecorder),
 				new CurrentTimeTool(toolUsageRecorder),

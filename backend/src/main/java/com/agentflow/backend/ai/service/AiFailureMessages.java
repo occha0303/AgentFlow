@@ -9,6 +9,8 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.ai.model.tool.ToolCallLimitExceededException;
 
 import com.openai.errors.OpenAIServiceException;
+import com.agentflow.backend.ai.qa.QaModelBudget.QaLimitException;
+import com.agentflow.backend.ai.qa.QaModelHttpBoundary.ProviderHttpException;
 
 /** Safe diagnostics: never persist the provider body, URL, key or user prompt. */
 public final class AiFailureMessages {
@@ -19,6 +21,8 @@ public final class AiFailureMessages {
 	public static String describeProviderFailure(Throwable exception) {
 		Throwable cause = exception;
 		for (int depth = 0; cause != null && depth < 20; depth++, cause = cause.getCause()) {
+			if (cause instanceof QaLimitException limit) return limit.getMessage();
+			if (cause instanceof ProviderHttpException provider) return "QA LLM provider returned HTTP " + provider.status() + ".";
 			if (cause instanceof ToolCallLimitExceededException || TOOL_CALL_LIMIT.equals(cause.getMessage())) {
 				return TOOL_CALL_LIMIT;
 			}
