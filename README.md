@@ -22,13 +22,13 @@ without shell `export` statements or backslash escapes. Process environment vari
 Never commit `.env`. You can also configure the backend in PowerShell:
 
 ```powershell
-$env:AI_BASE_URL = "https://api.openai.com"
+$env:AI_BASE_URL = "https://api.openai.com/v1"
 $env:AI_API_KEY = "your-api-key"
 $env:AI_MODEL = "your-model"
 $env:SEARCH_API_KEY = "your-tavily-api-key"
 # Optional. Defaults to https://api.tavily.com
 $env:SEARCH_API_BASE_URL = "https://api.tavily.com"
-$env:EMBEDDING_BASE_URL = "https://api.openai.com"
+$env:EMBEDDING_BASE_URL = "https://api.openai.com/v1"
 $env:EMBEDDING_API_KEY = "your-embedding-api-key"
 $env:EMBEDDING_MODEL = "text-embedding-3-small"
 $env:EMBEDDING_DIMENSIONS = "1536"
@@ -50,6 +50,35 @@ The UI displays the configuration error. This checks configuration presence, not
 or model availability: a real provider request is still required to verify those.
 Provider 401/403/404/429 and connection failures are reported without storing the provider response body.
 `AI_TIMEOUT` defaults to 60 seconds and `EMBEDDING_TIMEOUT` to 30 seconds; SDK retries are disabled.
+
+### Bounded local model QA (explicit opt-in)
+
+The `bounded-qa` Spring profile is a single-process safety harness, not permission to spend API credit.
+After checking Docker health and confirming no historical non-terminal Runs or pending approvals can
+resume external actions, start the backend with `./mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=bounded-qa`.
+Do not start this profile against an unchecked business queue. Do not create a Run until explicitly authorized.
+
+- At most two distinct Run IDs per backend process, two upstream HTTP send attempts per Run, four total.
+  New Run IDs do not reset the counters. Restarting the backend **does** reset this in-memory session;
+  do not restart between the two authorized scenarios or run multiple QA backend instances.
+- Only CalculatorTool is registered. Search, RAG, time, URL/browser and write tools are not available.
+  The HTTP boundary also rejects embedding, streaming, unscoped calls, forced tool selection and
+  requests advertising other tools, including calls from other Spring AI OpenAI clients.
+- `max_tokens` is at most 256, one completion, each request has a 60-second deadline and no more than
+  one Calculator invocation per Run. Unsafe SDK retry/timeout/token startup overrides fail closed.
+  A QA-only direct HTTP/1.1 transport disables connection retries and redirects; non-2xx responses
+  are rejected before follow-up handling (including 503 with `Retry-After: 0`). Normal mode is unchanged.
+- `QA_MODEL`, `QA_TOOL` and `QA_RUN` logs contain only Run IDs, counters/status, numeric Calculator
+  arguments/results, AI-phase elapsed milliseconds and provider-supplied token usage when present.
+  AI elapsed time is not total Run duration: measure acceptance-to-terminal externally and compare
+  the existing persisted Run timestamps. HTTP send attempts are not proof of billable requests.
+  Missing usage remains unknown, not estimated. No raw prompt/body, credentials or headers are logged.
+
+First authorize only scenario A (brief Java dependency injection explanation), inspect actual counters,
+usage/result and provider balance, then separately authorize scenario B (`12345 × 67 = 827115`).
+Tool use must be evidenced by the actual Calculator trace, not an answer containing the correct number.
+A target budget such as CNY 0.10 is an estimate, **not a provider-side monetary hard limit**.
+Fake-provider regression tests do not verify a real DeepSeek key, provider compatibility or billing.
 
 Web search explicitly uses a 5-second connect timeout and a 15-second request deadline, including
 response body reading. JSON responses are capped at 1 MB, and oversized bodies are closed rather than
