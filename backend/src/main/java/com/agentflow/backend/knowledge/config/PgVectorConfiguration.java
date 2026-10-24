@@ -25,6 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.knuddels.jtokkit.Encodings;
 import com.knuddels.jtokkit.api.Encoding;
 import com.knuddels.jtokkit.api.EncodingType;
+import com.agentflow.backend.knowledge.embedding.ValidatedEmbeddingModel;
 
 @Configuration
 public class PgVectorConfiguration {
@@ -74,7 +75,16 @@ public class PgVectorConfiguration {
 			}
 		};
 		// Retain Spring AI's default batch budget and reserve; only treat marker strings as ordinary text.
-		return new TokenCountBatchingStrategy(estimator, 8191, 0.1, Document.DEFAULT_CONTENT_FORMATTER, MetadataMode.NONE);
+		BatchingStrategy tokenBudget = new TokenCountBatchingStrategy(estimator, 8191, 0.1,
+				Document.DEFAULT_CONTENT_FORMATTER, MetadataMode.NONE);
+		return documents -> tokenBudget.batch(documents).stream().flatMap(batch -> {
+			var parts = new java.util.ArrayList<java.util.List<Document>>();
+			for (int start = 0; start < batch.size(); start += ValidatedEmbeddingModel.MAX_INPUTS) {
+				parts.add(java.util.List.copyOf(batch.subList(start,
+						Math.min(start + ValidatedEmbeddingModel.MAX_INPUTS, batch.size()))));
+			}
+			return parts.stream();
+		}).toList();
 	}
 
 	@Bean
@@ -84,7 +94,7 @@ public class PgVectorConfiguration {
 		if (dimensions < 1 || dimensions > 2000) {
 			throw new IllegalArgumentException("EMBEDDING_DIMENSIONS must be between 1 and 2000 for the HNSW vector index");
 		}
-		return PgVectorStore.builder(jdbcTemplate, embeddingModel)
+		return PgVectorStore.builder(jdbcTemplate, new ValidatedEmbeddingModel(embeddingModel, dimensions))
 				.dimensions(dimensions)
 				.batchingStrategy(batchingStrategy)
 				.initializeSchema(true)

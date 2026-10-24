@@ -34,6 +34,14 @@ class PgVectorConfigurationTests {
 	}
 
 	@Test
+	void smallInputsAreStillSplitAtTenRows() {
+		var documents = IntStream.range(0, 23).mapToObj(index -> new Document("small fact " + index)).toList();
+		var batches = new PgVectorConfiguration().knowledgeBatchingStrategy().batch(documents);
+		assertEquals(List.of(10, 10, 3), batches.stream().map(List::size).toList());
+		assertEquals(documents, batches.stream().flatMap(List::stream).toList());
+	}
+
+	@Test
 	void oversizedSingleEmbeddingInputStillFailsBeforeCallingTheProvider() {
 		assertThrows(IllegalArgumentException.class, () -> new PgVectorConfiguration().knowledgeBatchingStrategy()
 				.batch(List.of(new Document("a ".repeat(8000)))));
