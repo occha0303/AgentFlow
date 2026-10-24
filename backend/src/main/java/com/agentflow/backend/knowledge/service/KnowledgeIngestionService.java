@@ -28,6 +28,9 @@ import com.agentflow.backend.ai.service.AiConfigurationGuard;
 import com.knuddels.jtokkit.Encodings;
 import com.knuddels.jtokkit.api.Encoding;
 import com.knuddels.jtokkit.api.EncodingType;
+import com.agentflow.backend.ai.qa.RagQaBudget;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.jspecify.annotations.Nullable;
 
 @Service
 public class KnowledgeIngestionService {
@@ -50,15 +53,32 @@ public class KnowledgeIngestionService {
 	private final VectorStore knowledgeVectorStore;
 	private final AiConfigurationGuard configurationGuard;
 	private final TransactionTemplate ragTransactionTemplate;
+	private final RagQaBudget ragQaBudget;
 
 	public KnowledgeIngestionService(VectorStore knowledgeVectorStore, AiConfigurationGuard configurationGuard,
 			@Qualifier("ragTransactionTemplate") TransactionTemplate ragTransactionTemplate) {
+		this(knowledgeVectorStore, configurationGuard, ragTransactionTemplate, null);
+	}
+
+	@Autowired
+	public KnowledgeIngestionService(VectorStore knowledgeVectorStore, AiConfigurationGuard configurationGuard,
+			@Qualifier("ragTransactionTemplate") TransactionTemplate ragTransactionTemplate, @Nullable RagQaBudget ragQaBudget) {
 		this.knowledgeVectorStore = knowledgeVectorStore;
 		this.configurationGuard = configurationGuard;
 		this.ragTransactionTemplate = ragTransactionTemplate;
+		this.ragQaBudget = ragQaBudget;
 	}
 
 	public KnowledgeUploadResponse ingest(MultipartFile file) {
+		if (ragQaBudget == null) return ingestFile(file);
+		try (var scope = ragQaBudget.beginUpload(file == null ? 0 : file.getSize())) {
+			var result = ingestFile(file);
+			scope.succeeded();
+			return result;
+		}
+	}
+
+	private KnowledgeUploadResponse ingestFile(MultipartFile file) {
 		String fileName = validateAndGetFileName(file);
 		configurationGuard.requireEmbedding();
 		String contentType = file.getContentType() == null ? "" : file.getContentType();
@@ -69,6 +89,7 @@ public class KnowledgeIngestionService {
 		if (chunks.isEmpty()) {
 			throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The uploaded file contains no indexable text");
 		}
+		if (ragQaBudget != null) ragQaBudget.checkChunks(chunks.size());
 
 		try {
 			// PgVectorStore writes multiple JDBC batches; commit the complete file or roll back every batch.

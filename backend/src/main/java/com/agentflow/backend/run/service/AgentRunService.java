@@ -50,6 +50,10 @@ public class AgentRunService {
 	private final RunEventPublisher events;
 	private final AiConfigurationGuard configurationGuard;
 	private final TransactionTemplate transactionTemplate;
+	private com.agentflow.backend.ai.qa.RagQaBudget ragQaBudget;
+
+	@org.springframework.beans.factory.annotation.Autowired(required = false)
+	void configureRagQaBudget(com.agentflow.backend.ai.qa.RagQaBudget budget) { this.ragQaBudget = budget; }
 
 	public AgentRunService(AgentTaskMapper agentTaskMapper, AgentRunMapper agentRunMapper,
 			AgentRunExecutionProducer agentRunExecutionProducer, AgentStepService agentStepService,
@@ -72,16 +76,19 @@ public class AgentRunService {
 	}
 
 	public AgentRun requestRun(Long taskId) {
-		if (agentTaskMapper.selectById(taskId) == null) {
+		AgentTask task = agentTaskMapper.selectById(taskId);
+		if (task == null) {
 			throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Task not found");
 		}
 		configurationGuard.requireChat();
+		if (ragQaBudget != null) ragQaBudget.reserveCreation(task.getTitle());
 
 		AgentRun run = new AgentRun();
 		run.setTaskId(taskId);
 		run.setStatus(AgentRunStatus.QUEUED);
 		run.setCreatedAt(LocalDateTime.now());
 		agentRunMapper.insert(run);
+		if (ragQaBudget != null) ragQaBudget.bindCreatedRun(run.getRunId());
 		events.runStatus(run);
 
 		dispatchInitialRun(run.getRunId());
@@ -89,6 +96,7 @@ public class AgentRunService {
 	}
 
 	public AgentRun retryRun(Long failedRunId) {
+		if (ragQaBudget != null) throw new ResponseStatusException(HttpStatus.CONFLICT, "Retry disabled in RAG QA");
 		AgentRun retry = transactionTemplate.execute(status -> {
 			if (agentRunMapper.lockRunRow(failedRunId) == null) {
 				throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Agent run not found");
@@ -137,6 +145,7 @@ public class AgentRunService {
 
 	/** Cheap database gate before attempting Redis; executeRun rechecks after locking. */
 	public boolean canProcessMessage(Long runId) {
+		if (ragQaBudget != null && !ragQaBudget.allowsRun(runId)) return false;
 		AgentRun run = agentRunMapper.selectById(runId);
 		if (run == null || (run.getStatus() != AgentRunStatus.QUEUED
 				&& run.getStatus() != AgentRunStatus.WAITING_APPROVAL)) {
@@ -147,6 +156,7 @@ public class AgentRunService {
 	}
 
 	public void executeRun(Long runId, Runnable executionCheck) {
+		if (ragQaBudget != null && !ragQaBudget.allowsRun(runId)) return;
 		java.util.Objects.requireNonNull(executionCheck).run();
 		AgentRun run = agentRunMapper.selectById(runId);
 
