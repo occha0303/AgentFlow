@@ -1,0 +1,27 @@
+{"atUtc":"2026-10-20T06:56:55.189010300Z","event":"mode","value":"LIVE_ONE_AGENT_EXECUTION"}
+{"atUtc":"2026-10-20T06:56:55.245517100Z","event":"scope","value":{"taskWithRequiredQaPrefix":"QA 系统运行日志需要保存多长时间？","persistedAgentRun":false,"question":"系统运行日志需要保存多长时间？","memoryOnlyExecutionId":20261020003,"entrypoint":"AgentAiService.execute"}}
+{"atUtc":"2026-10-20T06:56:56.976139Z","event":"beforeCounts","value":{"agent_task":12,"agent_run":7,"agent_step":16,"agent_approval":0}}
+{"atUtc":"2026-10-20T06:56:56.982014200Z","event":"beforeVectors","value":1}
+{"atUtc":"2026-10-20T06:56:57.008853500Z","event":"beforeRunStatuses","value":[{"id":1,"status":"FAILED"},{"id":2,"status":"FAILED"},{"id":3,"status":"FAILED"},{"id":4,"status":"FAILED"},{"id":7,"status":"FAILED"},{"id":162,"status":"COMPLETED"},{"id":163,"status":"COMPLETED"}]}
+{"atUtc":"2026-10-20T06:56:59.867313600Z","event":"preflightTools","value":[{"description":"Search the user's uploaded internal documents, PDFs, project materials, manuals, and private knowledge. Use this when the question is about uploaded internal content. It returns relevant chunks and real source file names.","name":"searchKnowledge","inputSchema":"{\r\n  \"$schema\" : \"https://json-schema.org/draft/2020-12/schema\",\r\n  \"type\" : \"object\",\r\n  \"properties\" : {\r\n    \"query\" : {\r\n      \"type\" : \"string\",\r\n      \"description\" : \"A focused query about uploaded internal knowledge\"\r\n    }\r\n  },\r\n  \"required\" : [ \"query\" ],\r\n  \"additionalProperties\" : false\r\n}"}]}
+{"atUtc":"2026-10-20T06:56:59.873838100Z","event":"safety","value":{"forcedToolChoice":false,"databaseReadOnly":true,"embeddingHttpLimit":1,"maxOutputTokens":256,"chatHttpLimit":2,"recoveryBeans":0,"consumerBeans":0,"schemaInitialization":false,"retries":0}}
+{"atUtc":"2026-10-20T06:57:02.692664500Z","event":"registeredTools","value":{"answerInjected":false,"toolChoice":"ABSENT_DEFAULT_AUTO","names":["searchKnowledge"]}}
+{"atUtc":"2026-10-20T06:57:02.699258700Z","event":"taskSent","value":"QA 系统运行日志需要保存多长时间？"}
+{"atUtc":"2026-10-20T06:57:02.702272800Z","event":"request","value":{"path":"/chat/completions","model":"deepseek-flash","attempt":1,"kind":"CHAT","method":"POST"}}
+{"atUtc":"2026-10-20T06:57:03.554395600Z","event":"networkResponse","value":{"kind":"CHAT","status":200}}
+{"atUtc":"2026-10-20T06:57:03.561926500Z","event":"response","value":{"status":200,"elapsedUntilHeadersMs":857.4656,"kind":"CHAT","attempt":1}}
+{"atUtc":"2026-10-20T06:57:04.316448800Z","event":"modelResponse","value":{"attempt":1,"model":"deepseek-flash","metadata":{"finishReason":"tool_calls","inputTokens":411,"outputTokens":75,"totalTokens":486,"usageScope":"last_response"},"content":""}}
+{"atUtc":"2026-10-20T06:57:04.325822500Z","event":"modelToolCalls","value":[{"index":0,"id":"call_00_reVjgOn65q0eC5HZUPmO3173","type":"function","function":{"name":"searchKnowledge","arguments":"{\"query\": \"QA 系统运行日志保存期限\"}"}},{"index":1,"id":"call_01_lcWkFT348tEQkvpfEcd98385","type":"function","function":{"name":"searchKnowledge","arguments":"{\"query\": \"日志留存时间 规定\"}"}}]}
+{"atUtc":"2026-10-20T06:57:04.329332300Z","event":"providerCallElapsedMs","value":{"attempt":1,"kind":"CHAT","elapsedMs":1624.0651}}
+{"atUtc":"2026-10-20T06:57:04.332842200Z","event":"agentElapsedMs","value":4456.0243}
+{"atUtc":"2026-10-20T06:57:04.394199100Z","event":"exception","value":{"classesOnly":["IllegalStateException"],"message":"NOT RECORDED: secret-safe policy","stage":"AGENT_EXECUTE"}}
+{"atUtc":"2026-10-20T06:57:04.397935400Z","event":"chatApplicationInvocations","value":1}
+{"atUtc":"2026-10-20T06:57:04.400701500Z","event":"embeddingApplicationInvocations","value":0}
+{"atUtc":"2026-10-20T06:57:04.402815400Z","event":"actualKnowledgeServiceCalls","value":0}
+{"atUtc":"2026-10-20T06:57:04.405383600Z","event":"budget","value":{"runs":1,"uploads":0,"probes":0,"chatApplicationAttempts":1,"embeddingApplicationAttempts":0,"chatHttpAttempts":1,"embeddingHttpAttempts":0,"stopped":true}}
+{"atUtc":"2026-10-20T06:57:04.456813500Z","event":"afterCounts","value":{"agent_task":12,"agent_run":7,"agent_step":16,"agent_approval":0}}
+{"atUtc":"2026-10-20T06:57:04.460232900Z","event":"afterVectors","value":1}
+{"atUtc":"2026-10-20T06:57:04.480475200Z","event":"afterRunStatuses","value":[{"id":1,"status":"FAILED"},{"id":2,"status":"FAILED"},{"id":3,"status":"FAILED"},{"id":4,"status":"FAILED"},{"id":7,"status":"FAILED"},{"id":162,"status":"COMPLETED"},{"id":163,"status":"COMPLETED"}]}
+{"atUtc":"2026-10-20T06:57:04.502439800Z","event":"allBusinessAndVectorRowsUnchanged","value":true}
+{"atUtc":"2026-10-20T06:57:04.505938500Z","event":"envUnchanged","value":true}
+{"atUtc":"2026-10-20T06:57:04.508103700Z","event":"result","value":"FAIL"}

@@ -1,0 +1,28 @@
+{"atUtc":"2026-10-20T11:11:11.337792100Z","event":"mode","value":"LIVE_ONE_AGENT_EXECUTION"}
+{"atUtc":"2026-10-20T11:11:11.398043200Z","event":"scope","value":{"memoryOnlyExecutionId":20261020004,"question":"系统运行日志需要保存多长时间？","persistedAgentRun":false,"taskWithRequiredQaPrefix":"QA 系统运行日志需要保存多长时间？","entrypoint":"AgentAiService.execute"}}
+{"atUtc":"2026-10-20T11:11:13.401458700Z","event":"beforeCounts","value":{"agent_task":12,"agent_run":7,"agent_step":16,"agent_approval":0}}
+{"atUtc":"2026-10-20T11:11:13.405890600Z","event":"beforeVectors","value":1}
+{"atUtc":"2026-10-20T11:11:13.433753200Z","event":"beforeRunStatuses","value":[{"id":1,"status":"FAILED"},{"id":2,"status":"FAILED"},{"id":3,"status":"FAILED"},{"id":4,"status":"FAILED"},{"id":7,"status":"FAILED"},{"id":162,"status":"COMPLETED"},{"id":163,"status":"COMPLETED"}]}
+{"atUtc":"2026-10-20T11:11:15.632298300Z","event":"qaOnlyOverride","value":{"spring.ai.openai.chat.parallel-tool-calls":false}}
+{"atUtc":"2026-10-20T11:11:17.051515500Z","event":"preflightTools","value":[{"name":"searchKnowledge","description":"Search the user's uploaded internal documents, PDFs, project materials, manuals, and private knowledge. Use this when the question is about uploaded internal content. It returns relevant chunks and real source file names.","inputSchema":"{\r\n  \"$schema\" : \"https://json-schema.org/draft/2020-12/schema\",\r\n  \"type\" : \"object\",\r\n  \"properties\" : {\r\n    \"query\" : {\r\n      \"type\" : \"string\",\r\n      \"description\" : \"A focused query about uploaded internal knowledge\"\r\n    }\r\n  },\r\n  \"required\" : [ \"query\" ],\r\n  \"additionalProperties\" : false\r\n}"}]}
+{"atUtc":"2026-10-20T11:11:17.058625900Z","event":"safety","value":{"retries":0,"schemaInitialization":false,"consumerBeans":0,"recoveryBeans":0,"chatHttpLimit":2,"maxOutputTokens":256,"embeddingHttpLimit":1,"databaseReadOnly":true,"forcedToolChoice":false}}
+{"atUtc":"2026-10-20T11:11:19.715546Z","event":"registeredTools","value":{"toolChoice":"ABSENT_DEFAULT_AUTO","names":["searchKnowledge"],"answerInjected":false,"parallelToolCalls":false}}
+{"atUtc":"2026-10-20T11:11:19.720609800Z","event":"taskSent","value":"QA 系统运行日志需要保存多长时间？"}
+{"atUtc":"2026-10-20T11:11:19.723437Z","event":"request","value":{"method":"POST","kind":"CHAT","attempt":1,"model":"deepseek-flash","path":"/chat/completions"}}
+{"atUtc":"2026-10-20T11:11:20.864420900Z","event":"networkResponse","value":{"status":200,"kind":"CHAT"}}
+{"atUtc":"2026-10-20T11:11:20.871356100Z","event":"response","value":{"attempt":1,"kind":"CHAT","elapsedUntilHeadersMs":1144.6702,"status":200}}
+{"atUtc":"2026-10-20T11:11:21.454899500Z","event":"modelResponse","value":{"attempt":1,"model":"deepseek-flash","metadata":{"finishReason":"tool_calls","inputTokens":411,"outputTokens":77,"totalTokens":488,"usageScope":"last_response"},"content":""}}
+{"atUtc":"2026-10-20T11:11:21.466434300Z","event":"modelToolCalls","value":[{"index":0,"id":"call_00_ej7TRD76wgcZrELLWFAo9560","type":"function","function":{"name":"searchKnowledge","arguments":"{\"query\": \"QA 系统运行日志保存期限\"}"}},{"index":1,"id":"call_01_AHAdQfXYoRX75TfdmjW86639","type":"function","function":{"name":"searchKnowledge","arguments":"{\"query\": \"日志保留时长 归档 策略\"}"}}]}
+{"atUtc":"2026-10-20T11:11:21.470290900Z","event":"providerCallElapsedMs","value":{"elapsedMs":1743.7373,"kind":"CHAT","attempt":1}}
+{"atUtc":"2026-10-20T11:11:21.474489500Z","event":"agentElapsedMs","value":4412.271}
+{"atUtc":"2026-10-20T11:11:21.549597Z","event":"exception","value":{"message":"NOT RECORDED: secret-safe policy","classesOnly":["IllegalStateException"],"stage":"AGENT_EXECUTE"}}
+{"atUtc":"2026-10-20T11:11:21.552208200Z","event":"chatApplicationInvocations","value":1}
+{"atUtc":"2026-10-20T11:11:21.555125400Z","event":"embeddingApplicationInvocations","value":0}
+{"atUtc":"2026-10-20T11:11:21.558134900Z","event":"actualKnowledgeServiceCalls","value":0}
+{"atUtc":"2026-10-20T11:11:21.560332600Z","event":"budget","value":{"runs":1,"uploads":0,"probes":0,"chatApplicationAttempts":1,"embeddingApplicationAttempts":0,"chatHttpAttempts":1,"embeddingHttpAttempts":0,"stopped":true}}
+{"atUtc":"2026-10-20T11:11:21.625245800Z","event":"afterCounts","value":{"agent_task":12,"agent_run":7,"agent_step":16,"agent_approval":0}}
+{"atUtc":"2026-10-20T11:11:21.629755900Z","event":"afterVectors","value":1}
+{"atUtc":"2026-10-20T11:11:21.647668200Z","event":"afterRunStatuses","value":[{"id":1,"status":"FAILED"},{"id":2,"status":"FAILED"},{"id":3,"status":"FAILED"},{"id":4,"status":"FAILED"},{"id":7,"status":"FAILED"},{"id":162,"status":"COMPLETED"},{"id":163,"status":"COMPLETED"}]}
+{"atUtc":"2026-10-20T11:11:21.673763300Z","event":"allBusinessAndVectorRowsUnchanged","value":true}
+{"atUtc":"2026-10-20T11:11:21.677475600Z","event":"envUnchanged","value":true}
+{"atUtc":"2026-10-20T11:11:21.680036200Z","event":"result","value":"FAIL"}

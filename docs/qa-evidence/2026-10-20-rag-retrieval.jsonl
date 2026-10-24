@@ -1,0 +1,26 @@
+{"atUtc":"2026-10-20T06:34:58.658552500Z","event":"mode","value":"LIVE_SINGLE_QUERY"}
+{"atUtc":"2026-10-20T06:34:58.713055900Z","event":"authorization","value":"One query Embedding only; no upload or Chat"}
+{"atUtc":"2026-10-20T06:35:00.545912100Z","event":"beforeCounts","value":{"agent_task":12,"agent_run":7,"agent_step":16,"agent_approval":0}}
+{"atUtc":"2026-10-20T06:35:00.555488500Z","event":"beforeVectors","value":1}
+{"atUtc":"2026-10-20T06:35:00.581705600Z","event":"beforeRunStatuses","value":[{"id":1,"status":"FAILED"},{"id":2,"status":"FAILED"},{"id":3,"status":"FAILED"},{"id":4,"status":"FAILED"},{"id":7,"status":"FAILED"},{"id":162,"status":"COMPLETED"},{"id":163,"status":"COMPLETED"}]}
+{"atUtc":"2026-10-20T06:35:00.634839400Z","event":"datasetScope","value":"Whole-store search; exactly one verified QA Chunk; no tenant/document filter"}
+{"atUtc":"2026-10-20T06:35:02.287216300Z","event":"safety","value":{"chatModelBeans":0,"consumerBeans":0,"timeoutSeconds":30,"schemaInitialization":false,"profile":"bounded-rag-qa","databaseConnectionsReadOnly":true,"recoveryBeans":0,"retries":0,"maxEmbeddingHttpRequests":1,"redirects":false}}
+{"atUtc":"2026-10-20T06:35:03.363630Z","event":"searchRequest","value":{"topK":5,"filter":"NONE","similarityThreshold":0.0,"query":"系统运行日志需要保存多长时间？"}}
+{"atUtc":"2026-10-20T06:35:05.048237500Z","event":"request","value":{"dimensions":1536,"applicationAttempt":1,"input":"系统运行日志需要保存多长时间？","encodingFormat":"float","model":"text-embedding-v4","officialBeijingEndpoint":true,"path":"/compatible-mode/v1/embeddings","method":"POST"}}
+{"atUtc":"2026-10-20T06:35:06.121246300Z","event":"networkResponseStatus","value":200}
+{"atUtc":"2026-10-20T06:35:06.126768900Z","event":"response","value":{"status":200,"elapsedUntilHeadersMs":1076.2681}}
+{"atUtc":"2026-10-20T06:35:06.129444100Z","event":"httpCallElapsedUntilResponseOrErrorMs","value":1078.7303}
+{"atUtc":"2026-10-20T06:35:06.414826500Z","event":"embeddingResponse","value":{"model":"text-embedding-v4","vectors":1,"dimensions":1536,"allFinite":true,"promptTokens":10,"totalTokens":10,"elapsedIncludingParsingMs":3026.0978}}
+{"atUtc":"2026-10-20T06:35:06.560421800Z","event":"searchElapsedMs","value":3198.3884}
+{"atUtc":"2026-10-20T06:35:06.562755600Z","event":"serviceResultCount","value":1}
+{"atUtc":"2026-10-20T06:35:06.565646Z","event":"serviceResult","value":{"sourceFileName":"AgentFlow-QA-CIP-482.txt","content":"项目代号：CIP-482。\n\n项目联系人：橙羽。\n\n运行日志保留期限：17 天。\n\n系统维护窗口：每周四凌晨 02:20。"}}
+{"atUtc":"2026-10-20T06:35:06.567833900Z","event":"vectorStoreResult","value":{"chunkId":"2664ef8e-e6e6-4210-8399-4a66636020a9","documentId":"6ec44586-22a3-4622-84f5-ec0432174680","sourceFileName":"AgentFlow-QA-CIP-482.txt","source":"AgentFlow-QA-CIP-482.txt","content":"项目代号：CIP-482。\n\n项目联系人：橙羽。\n\n运行日志保留期限：17 天。\n\n系统维护窗口：每周四凌晨 02:20。","similarityScore":0.5807909071445465,"distance":"NOT OBSERVED"}}
+{"atUtc":"2026-10-20T06:35:06.645004600Z","event":"sdkApplicationInvocations","value":1}
+{"atUtc":"2026-10-20T06:35:06.647529100Z","event":"httpResponseStatus","value":200}
+{"atUtc":"2026-10-20T06:35:06.650529200Z","event":"budget","value":{"runs":0,"uploads":0,"probes":1,"chatApplicationAttempts":0,"embeddingApplicationAttempts":1,"chatHttpAttempts":0,"embeddingHttpAttempts":1,"stopped":false}}
+{"atUtc":"2026-10-20T06:35:06.711310500Z","event":"afterCounts","value":{"agent_task":12,"agent_run":7,"agent_step":16,"agent_approval":0}}
+{"atUtc":"2026-10-20T06:35:06.713973500Z","event":"afterVectors","value":1}
+{"atUtc":"2026-10-20T06:35:06.728639700Z","event":"afterRunStatuses","value":[{"id":1,"status":"FAILED"},{"id":2,"status":"FAILED"},{"id":3,"status":"FAILED"},{"id":4,"status":"FAILED"},{"id":7,"status":"FAILED"},{"id":162,"status":"COMPLETED"},{"id":163,"status":"COMPLETED"}]}
+{"atUtc":"2026-10-20T06:35:06.749577700Z","event":"allBusinessAndVectorRowsUnchanged","value":true}
+{"atUtc":"2026-10-20T06:35:06.752578400Z","event":"envUnchanged","value":true}
+{"atUtc":"2026-10-20T06:35:06.755228400Z","event":"result","value":"PASS"}

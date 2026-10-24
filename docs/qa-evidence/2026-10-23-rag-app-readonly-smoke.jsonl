@@ -1,0 +1,14 @@
+{"atUtc":"2026-10-23T15:24:21.573161500Z","event":"beforeCounts","value":{"agent_task":12,"agent_run":7,"agent_step":16,"agent_approval":0}}
+{"atUtc":"2026-10-23T15:24:21.645733700Z","event":"beforeVectors","value":1}
+{"atUtc":"2026-10-23T15:24:21.677987400Z","event":"beforeRunStatuses","value":[{"id":1,"status":"FAILED"},{"id":2,"status":"FAILED"},{"id":3,"status":"FAILED"},{"id":4,"status":"FAILED"},{"id":7,"status":"FAILED"},{"id":162,"status":"COMPLETED"},{"id":163,"status":"COMPLETED"}]}
+{"atUtc":"2026-10-23T15:24:38.738085100Z","event":"activeManager","value":"com.agentflow.backend.ai.qa.RagQaToolCallingManager"}
+{"atUtc":"2026-10-23T15:24:38.741133900Z","event":"strictApplicationOneRun","value":true}
+{"atUtc":"2026-10-23T15:24:38.744677900Z","event":"startupBudget","value":{"runs":0,"uploads":0,"probes":0,"chatApplicationAttempts":0,"embeddingApplicationAttempts":0,"chatHttpAttempts":0,"embeddingHttpAttempts":0,"stopped":false}}
+{"atUtc":"2026-10-23T15:24:39.302420700Z","event":"safeExceptionClasses","value":["IllegalStateException"]}
+{"atUtc":"2026-10-23T15:24:39.306077400Z","event":"finalBudget","value":{"runs":0,"uploads":0,"probes":0,"chatApplicationAttempts":0,"embeddingApplicationAttempts":0,"chatHttpAttempts":0,"embeddingHttpAttempts":0,"stopped":false}}
+{"atUtc":"2026-10-23T15:24:43.945259800Z","event":"applicationStopped","value":true}
+{"atUtc":"2026-10-23T15:24:44.024682600Z","event":"afterCounts","value":{"agent_task":12,"agent_run":7,"agent_step":16,"agent_approval":0}}
+{"atUtc":"2026-10-23T15:24:44.027570300Z","event":"afterVectors","value":1}
+{"atUtc":"2026-10-23T15:24:44.029741200Z","event":"allHistoricalRowsUnchanged","value":true}
+{"atUtc":"2026-10-23T15:24:44.033412200Z","event":"envUnchanged","value":true}
+{"atUtc":"2026-10-23T15:24:44.035586400Z","event":"result","value":"FAIL"}
