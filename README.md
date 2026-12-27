@@ -1,270 +1,166 @@
 # AgentFlow
 
-Full-stack AI task-execution platform built with Spring Boot, Vue 3 and distributed task execution.
+面向本地单用户演示的 AI Agent 任务执行平台。使用 Spring Boot 与 Vue，将模型调用组织成可持久化、可追踪的异步执行流程，重点解决消息重复投递、执行权失效、工具预算和页面状态恢复等工程问题。
 
-## Project structure
+已完成真实 DeepSeek Calculator 与完整 RAG 应用 E2E 验证。项目用于学习、校招展示与面试讨论，尚不具备直接公开部署所需的认证、租户隔离和运维能力。
 
-- `frontend/` — Vue 3 + TypeScript application
-- `backend/` — Spring Boot application
-- `docs/` — project documentation
+**AgentFlow V1 — RELEASE COMPLETE（本地单用户开发/求职展示版本）**。已知公开历史凭据的有效性P0已通过真实密码轮换关闭；剩余加固与未验证项见交付清单。
 
-## Current status
+[本地运行指南](docs/local-run-guide.md) · [2～3 分钟 Demo](docs/demo-script.md) · [面试讲解](docs/interview-guide.md) · [V1 交付检查](docs/v1-release-checklist.md)
 
-AgentTask, asynchronous AgentRun, RocketMQ, Execution Trace and Spring AI LLM execution are implemented incrementally.
+## 核心功能
 
-## Local AI configuration
+| 能力 | 解决的问题 | 验证范围 |
+| --- | --- | --- |
+| Task / Run / Step / Approval | 分离任务定义、单次执行、步骤和审批决策；结果与历史保存在 MySQL | 自动化回归；真实 Run 持久化 |
+| RocketMQ 异步调度 | HTTP 接受任务后由 Consumer 执行；消息只携带 runId | 真实 MQ 执行、历史补投与 ACK 不确定性 QA |
+| Redis Execution Lease | 使用带令牌的租约、续期和状态条件更新约束重复执行；失去执行权后停止后续工作 | 安全测试；真实应用租约获取与释放 |
+| Retry / Recovery / 补投 | Retry 创建新 Run；卡死 RUNNING 标记失败；旧 QUEUED 使用同一 ID 补投 | 自动化回归与历史基础设施 QA；不承诺 exactly-once |
+| Spring AI Tool Calling | 模型自主选择 Java 工具；记录实际调用和结果 | DeepSeek 自主调用 Calculator，真实 E2E PASS |
+| RAG | Tika 解析、Chunking、百炼向量化、PGvector 检索、知识工具与来源追踪 | 单文档完整应用 E2E 累计 PASS |
+| 有界 QA | Chat / Embedding HTTP 边界计数、工具白名单、一次 Run 门禁；多工具调用只执行预算内调用 | Fake 回归；真实多调用跳过协议通过 |
+| Vue 工作台 | 展示状态、执行轨迹、答案和审批；SSE 故障回退 GET polling；刷新恢复选中 Run | 前端回归；真实 live SSE 与历史刷新恢复 |
+| Browser / Approval | Browser Read、审批后执行受限写操作，保留 URL 安全检查 | 已实现及部分自动化验证；完整 Browser Write E2E 未验证 |
 
-Spring Boot (from `backend/` or the project root) and Docker Compose read the ignored root `.env`.
-On a new checkout, copy `.env.example` to `.env` and fill in the database passwords and provider keys.
-Do not overwrite an existing `.env`. Existing database volumes retain their original credentials;
-changing the file does not rotate database passwords. Keep values as unquoted `KEY=value` lines,
-without shell `export` statements or backslash escapes. Process environment variables take precedence.
-Never commit `.env`. You can also configure the backend in PowerShell:
+Task 的 title 当前同时作为模型任务内容；PLAN / EXECUTE / FINALIZE 是应用固定执行骨架，不是模型自动生成的计划。
 
-```powershell
-$env:AI_BASE_URL = "https://api.openai.com/v1"
-$env:AI_API_KEY = "your-api-key"
-$env:AI_MODEL = "your-model"
-$env:SEARCH_API_KEY = "your-tavily-api-key"
-# Optional. Defaults to https://api.tavily.com
-$env:SEARCH_API_BASE_URL = "https://api.tavily.com"
-$env:EMBEDDING_BASE_URL = "https://api.openai.com/v1"
-$env:EMBEDDING_API_KEY = "your-embedding-api-key"
-$env:EMBEDDING_MODEL = "text-embedding-3-small"
-$env:EMBEDDING_DIMENSIONS = "1536"
+## 技术栈
+
+- 后端：Java 21、Spring Boot 4.1.1、Spring AI 2.0.1、MyBatis-Plus。
+- 前端：Vue 3、TypeScript、Vite、Element Plus。
+- 存储与调度：MySQL 8.4、PostgreSQL 17 + PGvector、Redis 8.2、RocketMQ 5.3.2。
+- 外部能力：DeepSeek Chat、百炼 text-embedding-v4、Playwright Java；另已实现 Web Search 与 URL Reader。
+- 验证：JUnit / Mockito、Fake HTTP Provider、Node 内置测试运行器、真实应用 QA 证据。
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    UI["Vue 工作台"] -->|"创建任务 / 启动 Run"| API["Spring Boot REST API"]
+    API -->|"Task / Run / Step / Approval"| MYSQL[("MySQL：业务状态")]
+    API -->|"仅发送 runId"| MQ["RocketMQ"]
+    MQ --> WORKER["Consumer / Agent Runtime"]
+    WORKER -->|"条件更新、持久化结果"| MYSQL
+    WORKER -->|"租约 / 心跳 / 执行权检查"| REDIS[("Redis Lease")]
+    WORKER --> AI["Spring AI ChatClient / Tool Advisor"]
+    AI --> CHAT["DeepSeek Chat"]
+    AI --> TOOLS["Java 工具回调"]
+    TOOLS --> CALC["Calculator"]
+    TOOLS --> SEARCH["KnowledgeSearchTool"]
+    SEARCH --> EMB["百炼 Embedding"]
+    SEARCH --> PG[("PGvector：Chunk / metadata / vector")]
+    UI -->|"文件上传"| INGEST["Tika / Chunking / 入库事务"]
+    INGEST --> EMB
+    INGEST --> PG
+    MYSQL --> READ["GET / SSE snapshot"]
+    WORKER -->|"尽力通知"| SSE["SSE live events"]
+    READ --> UI
+    SSE --> UI
 ```
 
-The WebSearchTool uses Tavily's public Search REST API. UrlReaderTool reads only public `http` and `https`
-pages; it blocks local and private-network addresses, validates every redirect target, and limits returned text.
-URL reads wait for a size-bounded response body, not an unbounded input stream. Each HTTP exchange,
-including its body, has a 15-second deadline and a 2,000,000-byte cap; redirects share a 45-second
-network budget. Timeout or worker interruption cancels the exchange. DNS resolution is still subject
-to the operating system resolver, and URL validation is not a substitute for network egress isolation.
+MySQL 保存真实执行状态；Redis 不代替业务持久化。后端是单体应用，MQ 和租约用于执行协调，并未拆分微服务。审批链路及 Browser 安全边界详见源码和[面试材料](docs/interview-guide.md)。
 
-Task creation accepts only a non-blank string title of at most 255 Unicode code points after trimming.
-Invalid input returns HTTP 400 before accessing MySQL; existing tasks and schema are unchanged.
+## 核心执行流程
 
-Missing chat credentials cause `/run` and `/retry` to return HTTP 503 before a new Run is inserted
-or a message is sent. Missing embedding credentials cause uploads to return HTTP 503 before indexing.
-The UI displays the configuration error. This checks configuration presence, not provider authentication
-or model availability: a real provider request is still required to verify those.
-Provider 401/403/404/429 and connection failures are reported without storing the provider response body.
-`AI_TIMEOUT` defaults to 60 seconds and `EMBEDDING_TIMEOUT` to 30 seconds; SDK retries are disabled.
+1. Vue 创建 Task，并调用 `POST /api/tasks/{taskId}/run`。
+2. 后端先保存 QUEUED Run，再尝试同步发送 runId 消息，返回 HTTP 202 与已保存的 runId。HTTP 不等待模型执行，但可能等待初次 MQ 发送完成或超时。
+3. Consumer 按 ID 查询 MySQL，检查状态并获取 Redis Lease，条件转换为 RUNNING。
+4. EXECUTE 调用 Spring AI；模型自主选择可用工具，工具执行结果进入后续模型消息。
+5. 保存 Step、最终答案与 COMPLETED / FAILED，向前端发送 SSE。需要审批时进入 WAITING_APPROVAL。
+6. Vue 使用 GET / SSE snapshot 恢复真实状态；断流时串行 polling。Retry 创建新 Run，不覆盖旧结果。
 
-### Bounded local model QA (explicit opt-in)
+202 表示已持久化接受，不表示 Broker 已确认或任务已成功。补投、租约和状态判断降低重复执行风险，不提供跨系统事务或 exactly-once。
 
-The `bounded-qa` Spring profile is a single-process safety harness, not permission to spend API credit.
-After checking Docker health and confirming no historical non-terminal Runs or pending approvals can
-resume external actions, start the backend with `./mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=bounded-qa`.
-Do not start this profile against an unchecked business queue. Do not create a Run until explicitly authorized.
+## 真实 E2E 结果
 
-- At most two distinct Run IDs per backend process, two upstream HTTP send attempts per Run, four total.
-  New Run IDs do not reset the counters. Restarting the backend **does** reset this in-memory session;
-  do not restart between the two authorized scenarios or run multiple QA backend instances.
-- Only CalculatorTool is registered. Search, RAG, time, URL/browser and write tools are not available.
-  The HTTP boundary also rejects embedding, streaming, unscoped calls, forced tool selection and
-  requests advertising other tools, including calls from other Spring AI OpenAI clients.
-- `max_tokens` is at most 256, one completion, each request has a 60-second deadline and no more than
-  one Calculator invocation per Run. Unsafe SDK retry/timeout/token startup overrides fail closed.
-  A QA-only direct HTTP/1.1 transport disables connection retries and redirects; non-2xx responses
-  are rejected before follow-up handling (including 503 with `Retry-After: 0`). Normal mode is unchanged.
-- `QA_MODEL`, `QA_TOOL` and `QA_RUN` logs contain only Run IDs, counters/status, numeric Calculator
-  arguments/results, AI-phase elapsed milliseconds and provider-supplied token usage when present.
-  AI elapsed time is not total Run duration: measure acceptance-to-terminal externally and compare
-  the existing persisted Run timestamps. HTTP send attempts are not proof of billable requests.
-  Missing usage remains unknown, not estimated. No raw prompt/body, credentials or headers are logged.
+以下为历史单次测试数据，本轮文档整理没有重新调用供应商，也不是平均性能或吞吐量指标。
 
-First authorize only scenario A (brief Java dependency injection explanation), inspect actual counters,
-usage/result and provider balance, then separately authorize scenario B (`12345 × 67 = 827115`).
-Tool use must be evidenced by the actual Calculator trace, not an answer containing the correct number.
-A target budget such as CNY 0.10 is an estimate, **not a provider-side monetary hard limit**.
-Fake-provider regression tests do not verify a real DeepSeek key, provider compatibility or billing.
+| 场景 | 实际证据 | 结果与边界 |
+| --- | --- | --- |
+| Calculator，2026-10-19 | Task #122 / Run #163；DeepSeek 自主选择 multiply(12345, 67)；Java 返回 827115；2 次模型 HTTP 200，finish_reason 为 tool_calls / stop；1563 Token | PASS；Vue、live SSE、刷新恢复通过。POST /run 202 用时 214.4 ms，整体观测 5276 ms |
+| 完整 RAG，2026-10-23 + 10-24 补验 | Task #123 / Run #164；2 次 Chat + 1 次查询 Embedding；1536 维；PGvector 返回 CIP-482；回答“17 天”并引用真实文件；Chat 1313 Token | 累计 PASS；POST /run 202 用时 492.1 ms，整体观测 8667 ms；live SSE、持久化与次日只读刷新恢复通过 |
+| 多工具预算 | RAG 首轮返回两个 searchKnowledge；实际执行一次，另一次返回 SKIPPED / BUDGET_EXCEEDED；第二轮接受全部 tool_call_id 响应 | 真实协议兼容 VERIFIED；未执行调用没有伪造检索结果 |
+| 普通 Chat，Run #162 | 模型响应与执行链路成功，但 Java 示例不完整，历史 usage / finish_reason 无法追溯 | PARTIAL，保留原始不足，不补造元数据 |
 
-Web search explicitly uses a 5-second connect timeout and a 15-second request deadline, including
-response body reading. JSON responses are capped at 1 MB, and oversized bodies are closed rather than
-drained to EOF. Search redirects are rejected so the Authorization credential is never forwarded to a
-redirect target. Invalid JSON or a missing results array is reported as a search error, not a successful
-empty search. These bounds use Spring Framework's JDK HTTP transport; no new client dependency is added.
+RAG 用量：Chat input 1109 / output 204 / total 1313；查询 Embedding prompt / total 为 17。Calculator 和 RAG 均没有可确认的实际账单金额；请求数或 Token 数不等于费用硬上限。
 
-## Local RAG configuration
+详细证据：[Calculator QA](docs/qa-live-deepseek-2026-10-19.md)、[完整 RAG 实测](docs/qa-full-vue-rag-live-2026-10-23.md)、[同一 Run 刷新补验](docs/qa-run164-refresh-recovery-2026-10-24.md)。
 
-MySQL remains the business database. PGvector stores only document chunks, metadata, and embeddings for the
-knowledge base. Start the local databases with `docker compose up -d`; the default PGvector connection targets
-`jdbc:postgresql://localhost:5432/agentflow_rag`. Configure an embedding-capable OpenAI-compatible provider with
-the `EMBEDDING_*` variables above. A chat endpoint that does not implement embeddings cannot index documents.
+向量库当时只有一个 Chunk；上述 PASS 证明链路及来源一致性，不能证明多文档排序、无答案拒答或一般问答准确率。最初上传的部分 HTTP 观测缺失仍保留在[入库报告](docs/qa-live-rag-ingestion-2026-10-20.md)，不因后续 PASS 被追溯补齐。
 
-`EMBEDDING_DIMENSIONS` explicitly defaults to 1536; startup never calls the embedding API to infer it.
-Startup checks the existing `public.vector_store.embedding` column against that value and fails clearly
-on a mismatch. It never drops the table or changes existing vectors. Use the actual output dimension of
-your embedding model (1–2000 with the current HNSW vector index). Switching models may require a separate,
-planned reindex of existing documents even when their dimensions match.
+## 快速启动
 
-Knowledge uploads retain a 10 MiB single-file limit; the 11 MiB request limit leaves room for multipart headers.
-Extraction stops at 2,000,000 text characters (UTF-16 units). Documents above 800,000 CL100K_BASE tokens,
-1,000 chunks, or 800 tokens in any resulting chunk are rejected before embedding or database writes.
-Oversized files return HTTP 413 instead of being partially indexed. Split them into smaller documents.
-All PGvector batches for one upload are committed together or rolled back; existing documents are preserved.
-Chunk boundaries preserve complete Unicode characters and non-blank short tails. Literal model markers
-such as `<|endoftext|>` are counted as ordinary text during splitting and embedding batching, not rejected
-or stripped. Source metadata is retained on every chunk; existing indexed documents are not rewritten.
+先阅读[完整本地运行指南](docs/local-run-guide.md)。需要 Java 21、Node.js 22.11+、Docker Desktop / Compose；Maven 使用仓库 wrapper。
 
-The backend and all published Compose ports bind to loopback for local single-user development.
-The application does not provide user authentication or authorization; do not expose it publicly.
+新克隆仅在没有 `.env` 时复制模板，填写本地数据库凭据及各供应商配置。已有持久卷保留原账户密码，修改文件不等于轮换密码。进程环境变量优先于 `.env`。
 
-## Local run reliability
+```powershell
+# 项目根目录；不要覆盖已有 .env
+if (-not (Test-Path .env)) { Copy-Item -LiteralPath .env.example -Destination .env }
+docker compose config --quiet
+docker compose up -d
+docker compose ps
+```
 
-`docker compose up -d redis` starts the local Redis execution-lock service on `127.0.0.1:6379`.
-It has no persistence volume: MySQL remains the source of truth for runs, steps and approvals.
-The backend defaults to an unauthenticated local Redis; `REDIS_HOST`, `REDIS_PORT`, and
-`REDIS_PASSWORD` can point it at a protected instance. `AGENT_RUN_LOCK_TTL_SECONDS` defaults to
-900 and `AGENT_RUN_STALE_SECONDS` defaults to 600. A scheduler checks stale `RUNNING` runs
-every 60 seconds, but never times out `WAITING_APPROVAL`.
+确认没有历史非终态 Run、可恢复审批或未检查的 MQ 消息，再分别打开终端：
 
-Every MQ delivery has its own lease watch. Renewal or ownership-check failure stops further work,
-interrupts a waiting worker, and never keeps refreshing its MySQL heartbeat. Tool callbacks check
-the original Redis token before and after calling the existing tool; approved browser actions also
-check immediately before the click/fill. Results are checked again before being saved. Redis command
-and connect timeouts default to two seconds (`REDIS_TIMEOUT` / `REDIS_CONNECT_TIMEOUT`).
-Closing the watch cancels its timer and prevents a late timer from interrupting a reused MQ thread.
+```powershell
+# 终端一：从项目根目录进入 backend
+Set-Location backend
+.\mvnw.cmd spring-boot:run
+```
 
-After lease loss, an existing `RUNNING` run is left for the stale-run Recovery scheduler to mark
-`FAILED`; the old worker does not write a final status using uncertain ownership. Duplicate RUNNING
-messages do not replay side effects. `WAITING_APPROVAL` remains exempt from stale recovery.
-Once a Run is conditionally changed to `FAILED`, its remaining `PENDING`, `RUNNING` and
-`WAITING_APPROVAL` Steps are failed in that same MySQL transaction, with an error summary and
-finish time. This includes a crash/failure between claiming an approved resume and completing its
-waiting Steps. Already terminal Steps and the stored approval decision are preserved. A still-waiting
-Run is not failed by Recovery, and a lost conditional Run update cannot change its Steps.
-This is cooperative cancellation, not a database fencing token or exactly-once execution: an operation
-already sent to an external site cannot be undone, and there is still a race between an ownership
-check and the following operation. Lost-lease runs must be reviewed before manual Retry.
+```powershell
+# 终端二：从项目根目录进入 frontend
+Set-Location frontend
+npm.cmd ci
+npm.cmd run dev -- --host=127.0.0.1 --strictPort
+```
 
-Initial delivery has a separate repair pass: every 60 seconds, it republishes the same `runId`
-for old `QUEUED` rows (older than 60 seconds) whose `startedAt` and `finishedAt` are both null.
-This covers a process exit after saving a new run or Retry but before sending its MQ message.
-It rechecks MySQL before sending, uses rotating ID pages of at most ten rows and a ten-second
-elapsed budget (finishing the current send), and stops the pass on the first send failure.
-It never creates another Run or marks a queue backlog as `FAILED`; duplicate delivery still
-uses the existing Redis lease and conditional state claim. It does not replay `RUNNING`,
-terminal runs or approval resumes. Initial Run/Retry requests return HTTP 202 and the saved
-`runId` once MySQL persistence succeeds, including when the initial MQ acknowledgement is
-missing. Producer checks `SEND_OK`; an exception, a missing result or another send status
-does not mark the Run `FAILED` or overwrite a Consumer's outcome. A still-`QUEUED` Run waits
-for the same-ID repair pass, and Vue continues tracking it without resubmitting the request.
-HTTP 202 means durable acceptance, not successful execution or confirmed Broker delivery.
-The request still waits for its initial synchronous send to succeed or time out; ongoing MQ
-downtime keeps the Run queued with no completion-time guarantee. Missing chat configuration
-still returns 503 before insertion, and persistence/commit errors still fail without sending.
-This is at-least-once dispatch repair, not a transactional Outbox or an exactly-once guarantee.
+访问 [Vue 工作台](http://localhost:5173/) 与[健康接口](http://127.0.0.1:8080/api/health)。Compose 只启动基础设施，不包含前后端应用。
 
-`POST /api/runs/{runId}/retry` accepts only a `FAILED` run, creates a new `QUEUED` run with
-`retryOfRunId`, and returns HTTP 202. The old run and its approvals remain unchanged; any
-new side-effect proposal requires a new approval. A timeout is not automatically retried
-because an external browser action may have succeeded just before the worker stopped.
+安装依赖、Fake 测试、读取历史结果不调用模型；启动 Consumer 可能处理历史任务，Start Run / Retry / 上传文件可能产生真实 API 费用。请先完成指南中的安全检查。没有真实 Key 时可阅读源码和运行安全测试，不应使用假 Key 冒充真实 E2E。
 
-## Run live updates (SSE v1)
+## 测试与构建
 
-`GET /api/runs/{runId}/events` streams a database-backed `snapshot` followed by
-`run-status`, `step-update`, `approval-update`, `result-ready`, and `error` events.
-Live notifications are best-effort: send/connection-cleanup failures cannot interrupt Run execution,
-MQ delivery or an already committed approval decision. A broken subscriber is removed independently;
-other subscribers still receive events, and terminal cleanup attempts every connection. After-commit
-notification failures do not become business failures. Snapshot database-read errors still propagate
-as API errors rather than being hidden by transport cleanup. MySQL/GET remains the recovery source;
-this isolates exceptions but does not make synchronous SSE writes non-blocking or replay missed events.
-The Vue page uses `EventSource`; on a transport failure, it falls back
-to GET requests every five seconds until the SSE connection recovers. Existing GET
-endpoints remain available. Browser action payloads are not sent over SSE; the UI
-fetches approval details only when an approval event or snapshot requires them.
+```powershell
+# backend 目录：排除需要专用隔离环境的全上下文测试
+.\mvnw.cmd '-Dtest=*Tests,!AgentflowBackendApplicationTests' test
+.\mvnw.cmd package -DskipTests
+```
 
-An SSE transport error starts fallback queries immediately. Queries run serially, and fallback stops
-only after a valid snapshot arrives (not merely when the socket opens). Closing or switching runs
-invalidates in-flight queries so an old response cannot overwrite the active trace. Temporary API
-failures during page restoration preserve the saved run ID; only an invalid stored ID or a 404 from
-the primary Run endpoint removes it. Failed Step/Approval detail reads do not discard a valid Run
-or hide its saved result. Active restoration starts live tracking after loading the Run, without
-waiting for ancillary details. Background restoration responses cannot replace a Run explicitly
-selected meanwhile, and a late old 404 cannot clear that newly saved Run ID.
-Approval payload GET failures retry every five seconds even when SSE itself is healthy. Read
-revisions prevent an older PENDING response from overwriting a newer SSE or Approve/Reject decision.
-These retries are read-only, apply only to the current trace, and stop on termination, selection
-change or unmount; background Run polling cannot cancel them. Fallback can display terminal Run
-results even if a secondary detail endpoint is unavailable. Retry confirmation also keeps its
-original Run ID and submits nothing if the selection changes while the confirmation is open.
-Task creation rejects repeated Enter/click submissions while its request is pending, and an accepted
-response does not erase a new title drafted in the meantime. Task-list reads apply only the latest
-request, including its loading/error state; late responses after unmount are ignored. Start Run and
-Retry acceptance requests are mutually exclusive at the handler and button levels, and an already
-tracked active task cannot be started again from this page. This is client-side accidental-submission
-protection, not server-side exactly-once execution or cross-tab deduplication. Completed/failed tasks
-can still start distinct new Runs, and different tasks can execute in parallel after acceptance.
-REST requests time out after 15 seconds so a stalled GET cannot permanently suspend serial polling.
-Synchronous knowledge uploads have a separate five-minute timeout. A timed-out POST is not proof
-that the server rejected it: the UI asks the user to verify records instead of immediately resubmitting.
-Neither path automatically retries writes; these deadlines do not cancel an already accepted backend Run.
-Disabled/full browser storage cannot turn an accepted Run or Retry into a failure or prevent its live
-tracking. The page warns when refresh restoration cannot be saved, and does not silently keep an older
-Run ID if replacing it fails. If EventSource cannot be constructed or is absent entirely, existing GET
-polling is used. A single reconnect timer retries SSE initialization; polling stops after a valid snapshot,
-not merely an open socket. Run/session guards and unmount cleanup apply to both paths.
+```powershell
+# frontend 目录
+npm.cmd test
+npm.cmd run build
+```
 
-Eligible messages that encounter a busy execution lease are rejected for RocketMQ redelivery.
-This includes an approved resume arriving before the original worker has released its lease.
-RUNNING and terminal duplicates remain ignored by the database gate. The backend test suite uses
-an isolated approved demo action to verify real MQ/Redis contention and cleans up its fixture records.
-`npm test` verifies saved-ID validation and serial, cancellable fallback queries with Node's built-in
-test runner; Node 22.11+ is required for the TypeScript test flag. No test invokes a real browser write.
-Frontend tests also compile the real Vue component's setup code with isolated browser/API fixtures
-to reproduce blocked storage, accepted Run/Retry tracking and EventSource fallback. An isolated local
-HTTP server verifies the actual 15-second Axios deadline and subsequent polling; it does not send
-requests to user tasks, a model provider, or an external site.
-Full-context QA is disabled by default before Spring starts. Explicit opt-in requires dedicated QA MySQL
-and PGvector databases/accounts, a namespace-derived MQ topic/group and isolated Redis keys/database.
-It never loads the local `.env`, and background Recovery/dispatch schedulers and provider model beans
-are mocked. Missing/unsafe opt-in settings fail before context startup. The normal runtime defaults are
-unchanged; business resources must never be used for these tests. Run safe tests with
-`mvnw.cmd "-Dtest=*Tests,!AgentflowBackendApplicationTests" test`. See
-[isolated testing and the P1 regression report](docs/qa-2026-10-14-p1.md) before enabling integration QA.
+最近归档的免费回归：后端 **384 项安全测试**、前端 **55 项测试**通过，Maven package / Vite build 成功。它们是 2026-10-24 归档审查所用记录，非本轮重新执行，不代表覆盖率。全上下文测试默认启动前门禁关闭，必须准备独立数据库、受限账号、MQ 命名空间和 Redis 隔离资源，见[测试隔离说明](docs/qa-2026-10-14-p1.md)。
 
-Approval decisions commit before sending the resume message. If MQ delivery cannot be confirmed,
-the approval remains `APPROVED` (a timeout does not prove that the message was not delivered).
-Repeating `POST /api/approvals/{approvalId}/approve` resends only while the run is still waiting;
-for an already running or terminal approved run it returns the same decision without sending.
-The UI exposes this recovery action for an approved waiting run. It does not create another run,
-change the approved payload, or automatically repeat a browser write. This is not a transactional
-outbox: a process crash between committing the decision and sending still requires manual resend.
+## 项目截图
 
-Run failure and cleanup of its remaining running steps commit together. Trace summary/error columns
-are bounded to 500 Unicode code points before writing. Upstream browser, tool, result and approval
-summaries also truncate at code-point boundaries, so emoji are not split before database validation.
-Spring AI 2's tool advisor can return `toolCallLimitExceeded` as a final response rather than throw.
-The execution service checks that finish reason before accepting answer text: exhausted per-tool
-or total tool budgets fail the run and EXECUTE step, without storing a partial answer as success.
-The framework's existing limits remain unchanged (40 calls per tool, 150 total by default).
-Browser write safety checks use the full current target text, aria-label and href, not their display
-summaries. Native input-button labels are read from `value`; ordinary input values are not captured.
-Targets whose identity exceeds the displayed 120-code-point name or 300-code-point href are read-only:
-write preparation/execution rejects them rather than trusting a truncated prefix. No payload/schema changes
-or rewrite of existing approvals is required. Older approvals with truncated identities or missing native
-button labels may now be rejected and need a freshly prepared Run. Clicking a native submit button follows the same demo-form
-rules as SUBMIT, including its effective `formaction` and `formtarget`. A normal CLICK or TYPE never opens
-a POST window; only a validated demo-form submission may send action-scoped same-origin POST requests.
-Demo recognition remains a URL/title heuristic, not a trusted-site allowlist.
-These checks cannot prove what arbitrary page JavaScript will do or that a public server's GET is read-only;
-do not treat the browser tool as a hardened sandbox for untrusted production sites.
-Public URL checks reject embedded credentials,
-private/special addresses and IPv6 translation ranges. These checks are defense in depth, not an
-egress firewall: DNS is not pinned across validation and connection, so DNS rebinding still requires
-network-level isolation before deployment outside this local single-user environment.
+以下均为真实历史 Run 页面，不是当前重新执行或生成的效果图。截图来源及演示步骤见 [Demo 脚本](docs/demo-script.md)。
 
-Manual QA when Java 21, MySQL, RocketMQ, Redis, PGvector and AI credentials are available:
+**Calculator：Run #163，工具参数、返回值与最终答案**
 
-1. Run a normal LLM task: observe QUEUED, RUNNING, Step updates and COMPLETED without one-second polling.
-2. Prepare a browser write: observe WAITING_APPROVAL and the approval card; approve and observe BROWSER_ACTION and COMPLETED.
-3. Reject an approval: observe FAILED and the final error immediately.
-4. Disconnect/reconnect the browser network: observe Reconnecting, low-frequency fallback, then a snapshot restoring the stored state.
-5. Retry a FAILED run: confirm the old stream closes, a new runId is shown, and its Trace contains only new steps.
+![Run 163 Calculator 实际工具轨迹与结果](docs/images/calculator-run-163.png)
 
-SSE keeps only connections in this Spring Boot process; MySQL remains the source of
-truth. Multiple backend instances would need a cross-instance event bus and shared
-authentication/authorization before this design could provide reliable user isolation.
+**RAG：Run #164，历史刷新恢复后的状态、轨迹与来源**
+
+![Run 164 RAG 历史结果恢复](docs/images/rag-run-164.png)
+
+## 已知限制与后续规划
+
+- 本地单用户项目，无认证授权和多租户隔离；API 与 Compose 端口绑定 loopback，不应直接开放公网。
+- MQ 与 MySQL 无事务 Outbox；初始补投使用同一 runId，审批提交后发消息的崩溃窗口仍需人工恢复。
+- Lease 是协作式停止机制，没有数据库 fencing token；检查与写入间存在竞态，已发出的外部副作用不能撤销。
+- QA 计数为单进程内存状态，重启重置、多实例不共享；无法提供供应商侧金额硬限制。
+- SSE 连接保存在单实例，无持久事件回放；终态页面刷新主要通过 GET，显式历史 snapshot 另有真实验证。
+- Step 摘要长度受限，来源优先保留但并非完整引用数据库；模型回答与引用尚无通用事实校验。
+- QA 模式从实际 HTTP 观测聚合多轮 usage；普通模式依赖框架保留的原始元数据，多轮聚合丢失来源时仍可能显示 unavailable，不能保证所有路径都有完整用量。
+- 真实 RAG 仅覆盖单文档有答案路径；Search、完整 Browser Write、供应商异常路径、多文档排序及高并发尚未完成完整 E2E。
+- Browser URL 检查不是网络隔离沙箱，DNS 重绑定与任意页面脚本仍需部署层防护；有审批不等于任意写操作安全。
+- Vite 构建存在大 chunk 警告；App.vue 仍承载较多工作台逻辑，可在后续版本按证据驱动优化。
+- 四个数据库身份已完成轮换，公开旧密码在实际密码认证路径均被拒绝；Git历史仍保留失效文本。SUPERUSER、内部trust、root管理权限、灾备演练及改密后HTTP验收等剩余事项见[V1安全交付清单](docs/v1-release-checklist.md)。
+
+后续优先补足隔离集成环境、供应商异常/无答案路径和多文档检索质量验证，再考虑扩展功能。当前不规划通过堆叠框架替代这些验证工作。
